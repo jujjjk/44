@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run build:electron:*)",
+      "Bash(npm run dev:elderly:*)",
+      "Bash(npm run build:elderly:*)",
+      "Bash(node -e:*)",
+      "Bash(npx asar:*)",
+      "Bash(cat:*)",
+      "Bash(xcopy:*)",
+      "Bash(robocopy:*)",
+      "Bash(start KinEcho.exe)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

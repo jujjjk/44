@@ -1,0 +1,303 @@
+import React, { useState } from 'react';
+import { Mic, Users, Image } from 'lucide-react';
+import { AvatarStage } from '../components/AvatarStage';
+import { MedicationCard } from '../components/MedicationCard';
+import { MoodBoard } from '../components/MoodBoard';
+import { MemoryPlayer } from '../components/MemoryPlayer';
+import { EmergencySheet } from '../components/EmergencySheet';
+import { ScheduleList } from '../components/ScheduleList';
+import { ToastMessage } from '../components/ToastMessage';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+
+/**
+ * 老人端主页
+ * 优化为 9:16 竖屏使用（如平板竖屏）
+ * 包含数字人、大按钮和各类卡片叠加层
+ */
+export const HomePage: React.FC = () => {
+  const [activeOverlay, setActiveOverlay] = useState<
+    'none' | 'medication' | 'mood' | 'memory' | 'emergency' | 'schedule'
+  >('none');
+  const [isAvatarActive, setIsAvatarActive] = useState(false);
+  const [memoryMode, setMemoryMode] = useState<'pip' | 'fullscreen'>('fullscreen');
+  const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'info' | 'calling'; message: string } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
+  const [currentMediaIndex, setCurrentMediaIndex] = useState(0);
+
+  // 模拟媒体库数据
+  const mediaLibrary = [
+    { id: '1', url: '/placeholder-photo.jpg', type: 'photo' as const, caption: '小米 2018 秋游' },
+    { id: '2', url: '/placeholder-photo-2.jpg', type: 'photo' as const, caption: '2019 春节团聚' },
+    { id: '3', url: '/placeholder-photo-3.jpg', type: 'photo' as const, caption: '奶奶80岁生日' },
+    { id: '4', url: '/placeholder-photo-4.jpg', type: 'photo' as const, caption: '家庭野餐' },
+    { id: '5', url: '/placeholder-photo-5.jpg', type: 'photo' as const, caption: '小孙子周岁' },
+  ];
+
+  // 获取当前时间和日期信息
+  const now = new Date();
+  const currentTime = now.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const currentDate = now.toLocaleDateString('zh-CN', {
+    month: 'long',
+    day: 'numeric',
+  });
+  const currentDay = now.toLocaleDateString('zh-CN', {
+    weekday: 'long',
+  });
+  // 模拟天气信息（实际使用时应从天气API获取）
+  const weather = '晴 22°C';
+
+  const handleMicClick = () => {
+    setIsAvatarActive(true);
+    // 模拟语音唤醒
+    setTimeout(() => setIsAvatarActive(false), 3000);
+  };
+
+  const handleFamilyClick = () => {
+    setToastMessage({ type: 'calling', message: '正在呼叫家人...' });
+  };
+
+  const handleEmergencyClick = () => {
+    setActiveOverlay('emergency');
+  };
+
+  const handlePhotosClick = () => {
+    setCurrentMediaIndex(0); // 从第一张开始
+    setActiveOverlay('memory');
+  };
+
+  const handleNextMedia = () => {
+    if (currentMediaIndex < mediaLibrary.length - 1) {
+      setCurrentMediaIndex(currentMediaIndex + 1);
+    }
+  };
+
+  const handlePreviousMedia = () => {
+    if (currentMediaIndex > 0) {
+      setCurrentMediaIndex(currentMediaIndex - 1);
+    }
+  };
+
+  const handleSelectMedia = (index: number) => {
+    setCurrentMediaIndex(index);
+  };
+
+  return (
+    <div className="h-screen w-full relative elderly-mode overflow-hidden">
+      {/* 主内容区域 - 满屏显示 */}
+      <div className="relative w-full h-full bg-gray-50">
+        {/* 数字人画面 - 全屏背景 */}
+        <div className="absolute inset-0">
+          <AvatarStage isActive={isAvatarActive} />
+        </div>
+
+      {/* PIP 模式的媒体播放器 */}
+      {activeOverlay === 'memory' && memoryMode === 'pip' && (
+        <MemoryPlayer
+          mediaType="photo"
+          mode="pip"
+          mediaList={mediaLibrary}
+          currentIndex={currentMediaIndex}
+          onLike={() => console.log('Liked')}
+          onDislike={() => console.log('Disliked')}
+          onClose={() => setActiveOverlay('none')}
+          onToggleMode={() => setMemoryMode('fullscreen')}
+          onNext={handleNextMedia}
+          onPrevious={handlePreviousMedia}
+          onSelectMedia={handleSelectMedia}
+        />
+      )}
+
+      {/* 顶部状态栏 - 悬浮层 */}
+      <div className="absolute top-0 left-0 right-0 z-10 bg-gradient-to-b from-black/40 to-transparent px-4 py-3">
+        <div className="flex items-center justify-between text-white">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-bold drop-shadow-lg">
+                {currentTime}
+              </span>
+              <span className="text-base drop-shadow-md">
+                {currentDate}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-sm drop-shadow-md">
+              <span>{currentDay}</span>
+              <span className="text-yellow-300">☀️ {weather}</span>
+            </div>
+          </div>
+
+          {/* 中间Logo区域 */}
+          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
+            <div className="flex items-baseline gap-2 justify-center mb-1">
+              <h1 className="text-2xl font-bold drop-shadow-lg">KinEcho</h1>
+              <span className="text-sm drop-shadow-md opacity-90">亲情回声</span>
+            </div>
+            <p className="text-xs drop-shadow-md opacity-80 italic whitespace-nowrap">
+              Bring family moments to life. / 把家人的声音带到眼前。
+            </p>
+          </div>
+
+          <button
+            onClick={() => setActiveOverlay('schedule')}
+            className="text-2xl font-bold bg-white/20 backdrop-blur-sm px-4 py-2 rounded-full hover:bg-white/30 active:scale-95 transition-all"
+          >
+            ⏰ 08:30 喝水
+          </button>
+        </div>
+      </div>
+
+      {/* 左下角 - 紧急求助按钮 */}
+      <div className="absolute left-4 bottom-4 z-40">
+        <button
+          onClick={handleEmergencyClick}
+          className="w-20 h-20 flex items-center justify-center bg-red-500 hover:bg-red-600 text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all animate-pulse"
+          aria-label="我不舒服，需要帮助"
+        >
+          <span className="text-4xl">🆘</span>
+        </button>
+      </div>
+
+      {/* 右侧按钮组 - 功能按钮垂直排列 */}
+      <div className="absolute right-4 flex flex-col gap-3 z-40" style={{ bottom: '38.2%', transform: 'translateY(50%)' }}>
+        <button
+          onClick={handleMicClick}
+          className="w-16 h-16 flex items-center justify-center bg-blue-500 hover:bg-blue-600 text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all"
+          aria-label="点击开始说话"
+        >
+          <Mic size={32} strokeWidth={2.5} />
+        </button>
+        <button
+          onClick={handleFamilyClick}
+          className="w-16 h-16 flex items-center justify-center bg-green-500 hover:bg-green-600 text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all"
+          aria-label="联系家人"
+        >
+          <Users size={32} strokeWidth={2.5} />
+        </button>
+        <button
+          onClick={handlePhotosClick}
+          className="w-16 h-16 flex items-center justify-center bg-purple-500 hover:bg-purple-600 text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all"
+          aria-label="查看照片和视频"
+        >
+          <Image size={32} strokeWidth={2.5} />
+        </button>
+      </div>
+
+      {/* 叠加层 - 用药提醒 */}
+      {activeOverlay === 'medication' && (
+        <MedicationCard
+          medicationName="氯沙坦"
+          dosage="50mg"
+          timing="早餐后"
+          graceMinutes={30}
+          onTaken={() => {
+            setActiveOverlay('none');
+            setToastMessage({ type: 'success', message: '已记录服药' });
+          }}
+          onSnooze={(mins) => {
+            setActiveOverlay('none');
+            setToastMessage({ type: 'info', message: `将在 ${mins} 分钟后再次提醒` });
+          }}
+          onSkip={() => {
+            setActiveOverlay('none');
+            setConfirmDialog({
+              message: '跳过服药可能影响健康，确定吗？',
+              onConfirm: () => {
+                setConfirmDialog(null);
+                setToastMessage({ type: 'info', message: '已记录跳过' });
+              }
+            });
+          }}
+          onInfo={() => {
+            setToastMessage({ type: 'info', message: '氯沙坦用于降血压，请随餐服用，避免空腹。' });
+          }}
+        />
+      )}
+
+      {/* 叠加层 - 心情选择 */}
+      {activeOverlay === 'mood' && (
+        <MoodBoard
+          onMoodSelect={(mood) => {
+            console.log('Selected mood:', mood);
+            // 根据心情触发不同的回忆内容
+            setActiveOverlay('memory');
+          }}
+          onClose={() => setActiveOverlay('none')}
+        />
+      )}
+
+      {/* 叠加层 - 媒体播放（全屏） */}
+      {activeOverlay === 'memory' && memoryMode === 'fullscreen' && (
+        <MemoryPlayer
+          mediaType="photo"
+          mode="fullscreen"
+          mediaList={mediaLibrary}
+          currentIndex={currentMediaIndex}
+          onLike={() => console.log('Liked')}
+          onDislike={() => console.log('Disliked')}
+          onClose={() => setActiveOverlay('none')}
+          onToggleMode={() => setMemoryMode('pip')}
+          onNext={handleNextMedia}
+          onPrevious={handlePreviousMedia}
+          onSelectMedia={handleSelectMedia}
+        />
+      )}
+
+      {/* 叠加层 - 紧急求助 */}
+      {activeOverlay === 'emergency' && (
+        <EmergencySheet
+          onContactFamily={() => {
+            setActiveOverlay('none');
+            setToastMessage({ type: 'calling', message: '正在呼叫家人...' });
+          }}
+          onContactEmergency={() => {
+            setActiveOverlay('none');
+            setToastMessage({ type: 'calling', message: '正在拨打 120...' });
+          }}
+          onClose={() => setActiveOverlay('none')}
+        />
+      )}
+
+      {/* 叠加层 - 日程列表 */}
+      {activeOverlay === 'schedule' && (
+        <ScheduleList onClose={() => setActiveOverlay('none')} />
+      )}
+
+      {/* Toast 消息提示 */}
+      {toastMessage && (
+        <ToastMessage
+          type={toastMessage.type}
+          message={toastMessage.message}
+          onClose={() => setToastMessage(null)}
+        />
+      )}
+
+      {/* 确认对话框 */}
+      {confirmDialog && (
+        <ConfirmDialog
+          message={confirmDialog.message}
+          onConfirm={confirmDialog.onConfirm}
+          onCancel={() => setConfirmDialog(null)}
+        />
+      )}
+
+        {/* 调试按钮 - 方便演示 */}
+        <div className="absolute right-4 flex flex-col gap-3 opacity-30 hover:opacity-100 transition-opacity z-40" style={{ bottom: '50%' }}>
+          <button
+            onClick={() => setActiveOverlay('medication')}
+            className="w-16 h-16 flex items-center justify-center bg-blue-600 text-white text-3xl rounded-full shadow-2xl backdrop-blur-sm hover:scale-110 active:scale-95 transition-all"
+          >
+            💊
+          </button>
+          <button
+            onClick={() => setActiveOverlay('mood')}
+            className="w-16 h-16 flex items-center justify-center bg-amber-500 text-white text-3xl rounded-full shadow-2xl backdrop-blur-sm hover:scale-110 active:scale-95 transition-all"
+          >
+            😊
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
