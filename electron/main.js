@@ -13,7 +13,9 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.js'),
+      // 允许音频自动播放（数字人语音输出必需）
+      autoplayPolicy: 'no-user-gesture-required'
     },
     // 老人端专用配置
     frame: false, // 无边框窗口（全屏沉浸）

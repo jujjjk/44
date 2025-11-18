@@ -23,6 +23,8 @@ export const HomePage: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'info' | 'calling'; message: string } | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
   const [currentMediaIndex, setCurrentMediaIndex] = useState(0);
+  const [sdkStatus, setSDKStatus] = useState<'loading' | 'ready' | 'error' | 'config-missing'>('loading');
+  const [wsStatus, setWSStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
 
   // 模拟媒体库数据
   const mediaLibrary = [
@@ -89,8 +91,12 @@ export const HomePage: React.FC = () => {
       {/* 主内容区域 - 满屏显示 */}
       <div className="relative w-full h-full bg-gray-50">
         {/* 数字人画面 - 全屏背景 */}
-        <div className="absolute inset-0">
-          <AvatarStage isActive={isAvatarActive} />
+        <div className="absolute inset-0 z-0">
+          <AvatarStage
+            isActive={isAvatarActive}
+            onSDKStatusChange={setSDKStatus}
+            onWSStatusChange={setWSStatus}
+          />
         </div>
 
       {/* PIP 模式的媒体播放器 */}
@@ -113,18 +119,38 @@ export const HomePage: React.FC = () => {
       {/* 顶部状态栏 - 悬浮层 */}
       <div className="absolute top-0 left-0 right-0 z-10 bg-gradient-to-b from-black/40 to-transparent px-4 py-3">
         <div className="flex items-center justify-between text-white">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold drop-shadow-lg">
-                {currentTime}
-              </span>
-              <span className="text-base drop-shadow-md">
-                {currentDate}
-              </span>
+          {/* 左侧区域：状态指示器 + 时间日期 */}
+          <div className="flex items-center gap-4">
+            {/* 连接状态指示器 - 竖排两个绿点 */}
+            <div className="flex flex-col gap-2">
+              <span
+                className={`w-3 h-3 rounded-full animate-pulse ${
+                  sdkStatus === 'ready' ? 'bg-green-500' : sdkStatus === 'loading' ? 'bg-yellow-500' : 'bg-red-500'
+                }`}
+                title={sdkStatus === 'ready' ? 'SDK就绪' : sdkStatus === 'loading' ? 'SDK初始化中' : 'SDK错误'}
+              />
+              <span
+                className={`w-3 h-3 rounded-full animate-pulse ${
+                  wsStatus === 'connected' ? 'bg-green-500' : wsStatus === 'connecting' ? 'bg-yellow-500' : 'bg-gray-500'
+                }`}
+                title={wsStatus === 'connected' ? 'WebSocket已连接' : wsStatus === 'connecting' ? 'WebSocket连接中' : 'WebSocket未连接'}
+              />
             </div>
-            <div className="flex items-center gap-2 text-sm drop-shadow-md">
-              <span>{currentDay}</span>
-              <span className="text-yellow-300">☀️ {weather}</span>
+
+            {/* 时间日期信息 */}
+            <div className="flex flex-col gap-1">
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-bold drop-shadow-lg">
+                  {currentTime}
+                </span>
+                <span className="text-base drop-shadow-md">
+                  {currentDate}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-sm drop-shadow-md">
+                <span>{currentDay}</span>
+                <span className="text-yellow-300">☀️ {weather}</span>
+              </div>
             </div>
           </div>
 

@@ -10,6 +10,10 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  define: {
+    'import.meta.env.VITE_XMOV_APP_ID': JSON.stringify(process.env.XMOV_APP_ID || ''),
+    'import.meta.env.VITE_XMOV_APP_SECRET': JSON.stringify(process.env.XMOV_APP_SECRET || ''),
+  },
   build: {
     outDir: 'dist/elderly',
     rollupOptions: {

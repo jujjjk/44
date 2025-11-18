@@ -9,7 +9,9 @@
       "Bash(cat:*)",
       "Bash(xcopy:*)",
       "Bash(robocopy:*)",
-      "Bash(start KinEcho.exe)"
+      "Bash(start KinEcho.exe)",
+      "Bash(npx tsc:*)",
+      "Bash(npx vite build --config vite.config.elderly.ts)"
     ],
     "deny": [],
     "ask": []
