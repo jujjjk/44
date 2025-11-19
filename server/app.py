@@ -2,17 +2,35 @@
 KinEcho 服务端 - Flask应用主入口
 支持家人端和老人端的日程同步管理
 """
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
-from datetime import datetime
+from datetime import datetime, timedelta
 import sqlite3
 import os
+import json
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 CORS(app)  # 允许跨域请求
 
 # 数据库配置
 DB_PATH = os.path.join(os.path.dirname(__file__), 'kinecho.db')
+
+# 文件上传配置
+UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), 'uploads')
+ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'mp4', 'mov', 'avi'}
+MAX_FILE_SIZE = 100 * 1024 * 1024  # 100MB
+
+# 确保上传目录存在
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(os.path.join(UPLOAD_FOLDER, 'thumbnails'), exist_ok=True)
+
+app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
+app.config['MAX_CONTENT_LENGTH'] = MAX_FILE_SIZE
+
+def allowed_file(filename):
+    """检查文件扩展名是否允许"""
+    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 def get_db():
     """获取数据库连接"""
@@ -71,6 +89,86 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (schedule_id) REFERENCES schedules(id),
             FOREIGN KEY (elderly_id) REFERENCES users(id)
+        )
+    ''')
+
+    # 媒体文件表
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS media (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            family_id TEXT NOT NULL,  -- 家庭组ID
+            media_type TEXT NOT NULL,  -- 'photo' 或 'video'
+            title TEXT NOT NULL,  -- 媒体标题
+            description TEXT,  -- 描述
+            file_path TEXT NOT NULL,  -- 文件存储路径
+            file_size INTEGER,  -- 文件大小（字节）
+            duration INTEGER,  -- 视频时长（秒），仅视频有值
+            thumbnail_path TEXT,  -- 缩略图路径
+            uploaded_by INTEGER,  -- 上传者用户ID
+            is_active INTEGER DEFAULT 1,  -- 是否启用
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (uploaded_by) REFERENCES users(id)
+        )
+    ''')
+
+    # 媒体标签表
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS media_tags (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id INTEGER NOT NULL,
+            tag TEXT NOT NULL,  -- 标签内容，如 '孙女小米', '生日', '旅行' 等
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (media_id) REFERENCES media(id) ON DELETE CASCADE
+        )
+    ''')
+
+    # 媒体触发策略表
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS media_policies (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id INTEGER NOT NULL,
+            time_windows TEXT,  -- 播放时段，JSON格式：["07:00-09:00", "19:00-21:00"]
+            moods TEXT,  -- 适合心境，JSON格式：["happy", "sad", "calm"]
+            occasions TEXT,  -- 特殊场合，JSON格式：["birthday", "anniversary"]
+            cooldown INTEGER DEFAULT 60,  -- 冷却时间（分钟），避免重复播放
+            priority INTEGER DEFAULT 5,  -- 优先级 1-10，数字越大优先级越高
+            last_played_at TIMESTAMP,  -- 上次播放时间
+            play_count INTEGER DEFAULT 0,  -- 播放次数
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (media_id) REFERENCES media(id) ON DELETE CASCADE
+        )
+    ''')
+
+    # 媒体播放历史表
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS media_play_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id INTEGER NOT NULL,
+            elderly_id INTEGER NOT NULL,  -- 老人用户ID
+            played_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- 播放时间
+            duration_watched INTEGER,  -- 观看时长（秒）
+            completed INTEGER DEFAULT 0,  -- 是否看完：1=是，0=否
+            triggered_by TEXT,  -- 触发方式：'auto'=自动, 'manual'=手动, 'mood'=情绪触发等
+            mood_before TEXT,  -- 播放前情绪状态
+            mood_after TEXT,  -- 播放后情绪状态
+            FOREIGN KEY (media_id) REFERENCES media(id),
+            FOREIGN KEY (elderly_id) REFERENCES users(id)
+        )
+    ''')
+
+    # 媒体反馈表（点赞/点踩）
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS media_feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id INTEGER NOT NULL,
+            elderly_id INTEGER NOT NULL,  -- 老人用户ID
+            feedback_type TEXT NOT NULL,  -- 'like' 或 'dislike'
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (media_id) REFERENCES media(id),
+            FOREIGN KEY (elderly_id) REFERENCES users(id),
+            UNIQUE(media_id, elderly_id)  -- 每个老人对每个媒体只能有一个反馈
         )
     ''')
 
@@ -358,6 +456,499 @@ def get_family_users(family_id):
     conn.close()
 
     return jsonify({'users': users})
+
+# ==================== 媒体库 API ====================
+
+@app.route('/api/family/media', methods=['POST'])
+def upload_media():
+    """家属端上传媒体文件"""
+    # 检查是否有文件
+    if 'file' not in request.files:
+        return jsonify({'error': '没有上传文件'}), 400
+
+    file = request.files['file']
+    if file.filename == '':
+        return jsonify({'error': '文件名为空'}), 400
+
+    if not allowed_file(file.filename):
+        return jsonify({'error': '不支持的文件类型'}), 400
+
+    # 获取其他表单数据
+    family_id = request.form.get('family_id')
+    title = request.form.get('title')
+    description = request.form.get('description', '')
+    uploaded_by = request.form.get('uploaded_by')
+
+    if not family_id or not title:
+        return jsonify({'error': '缺少必需字段'}), 400
+
+    # 保存文件
+    filename = secure_filename(file.filename)
+    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+    unique_filename = f"{timestamp}_{filename}"
+    file_path = os.path.join(app.config['UPLOAD_FOLDER'], unique_filename)
+    file.save(file_path)
+
+    # 判断媒体类型
+    ext = filename.rsplit('.', 1)[1].lower()
+    media_type = 'video' if ext in {'mp4', 'mov', 'avi'} else 'photo'
+
+    # 获取文件大小
+    file_size = os.path.getsize(file_path)
+
+    # 插入数据库
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        INSERT INTO media (
+            family_id, media_type, title, description,
+            file_path, file_size, uploaded_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ''', (family_id, media_type, title, description, file_path, file_size, uploaded_by))
+
+    media_id = cursor.lastrowid
+
+    # 创建默认触发策略
+    cursor.execute('''
+        INSERT INTO media_policies (media_id, time_windows, moods, occasions, cooldown, priority)
+        VALUES (?, ?, ?, ?, ?, ?)
+    ''', (media_id, '[]', '[]', '[]', 60, 5))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'media_id': media_id,
+        'file_path': file_path,
+        'media_type': media_type
+    }), 201
+
+@app.route('/api/family/media', methods=['GET'])
+def get_family_media():
+    """获取家庭所有媒体列表"""
+    family_id = request.args.get('family_id')
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 获取媒体列表及其标签和策略
+    cursor.execute('''
+        SELECT
+            m.*,
+            p.time_windows,
+            p.moods,
+            p.occasions,
+            p.cooldown,
+            p.priority,
+            p.play_count,
+            p.last_played_at,
+            GROUP_CONCAT(t.tag) as tags
+        FROM media m
+        LEFT JOIN media_policies p ON m.id = p.media_id
+        LEFT JOIN media_tags t ON m.id = t.media_id
+        WHERE m.family_id = ? AND m.is_active = 1
+        GROUP BY m.id
+        ORDER BY m.created_at DESC
+    ''', (family_id,))
+
+    media_list = []
+    for row in cursor.fetchall():
+        media_dict = dict(row)
+        # 解析标签
+        if media_dict['tags']:
+            media_dict['tags'] = media_dict['tags'].split(',')
+        else:
+            media_dict['tags'] = []
+
+        # 解析JSON字段
+        for field in ['time_windows', 'moods', 'occasions']:
+            try:
+                media_dict[field] = json.loads(media_dict[field]) if media_dict[field] else []
+            except:
+                media_dict[field] = []
+
+        media_list.append(media_dict)
+
+    conn.close()
+
+    return jsonify({'media': media_list})
+
+@app.route('/api/family/media/<int:media_id>', methods=['GET'])
+def get_media_detail(media_id):
+    """获取媒体详情"""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        SELECT
+            m.*,
+            p.time_windows,
+            p.moods,
+            p.occasions,
+            p.cooldown,
+            p.priority,
+            p.play_count,
+            p.last_played_at
+        FROM media m
+        LEFT JOIN media_policies p ON m.id = p.media_id
+        WHERE m.id = ?
+    ''', (media_id,))
+
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        return jsonify({'error': '媒体不存在'}), 404
+
+    media_dict = dict(row)
+
+    # 获取标签
+    cursor.execute('SELECT tag FROM media_tags WHERE media_id = ?', (media_id,))
+    media_dict['tags'] = [row['tag'] for row in cursor.fetchall()]
+
+    # 解析JSON字段
+    for field in ['time_windows', 'moods', 'occasions']:
+        try:
+            media_dict[field] = json.loads(media_dict[field]) if media_dict[field] else []
+        except:
+            media_dict[field] = []
+
+    # 获取播放统计
+    cursor.execute('''
+        SELECT
+            COUNT(*) as total_plays,
+            SUM(CASE WHEN feedback_type = 'like' THEN 1 ELSE 0 END) as likes,
+            SUM(CASE WHEN feedback_type = 'dislike' THEN 1 ELSE 0 END) as dislikes
+        FROM media_play_history mph
+        LEFT JOIN media_feedback mf ON mph.media_id = mf.media_id AND mph.elderly_id = mf.elderly_id
+        WHERE mph.media_id = ?
+    ''', (media_id,))
+
+    stats = dict(cursor.fetchone())
+    media_dict['statistics'] = stats
+
+    conn.close()
+
+    return jsonify(media_dict)
+
+@app.route('/api/family/media/<int:media_id>', methods=['PUT'])
+def update_media(media_id):
+    """更新媒体信息和触发策略"""
+    data = request.json
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 更新媒体基本信息
+    if 'title' in data or 'description' in data:
+        update_fields = []
+        params = []
+
+        if 'title' in data:
+            update_fields.append('title = ?')
+            params.append(data['title'])
+
+        if 'description' in data:
+            update_fields.append('description = ?')
+            params.append(data['description'])
+
+        update_fields.append('updated_at = CURRENT_TIMESTAMP')
+        params.append(media_id)
+
+        cursor.execute(f'''
+            UPDATE media
+            SET {', '.join(update_fields)}
+            WHERE id = ?
+        ''', params)
+
+    # 更新标签
+    if 'tags' in data:
+        # 删除旧标签
+        cursor.execute('DELETE FROM media_tags WHERE media_id = ?', (media_id,))
+
+        # 添加新标签
+        for tag in data['tags']:
+            cursor.execute('''
+                INSERT INTO media_tags (media_id, tag)
+                VALUES (?, ?)
+            ''', (media_id, tag))
+
+    # 更新触发策略
+    policy_fields = ['time_windows', 'moods', 'occasions', 'cooldown', 'priority']
+    policy_updates = []
+    policy_params = []
+
+    for field in policy_fields:
+        if field in data:
+            policy_updates.append(f'{field} = ?')
+            # JSON字段需要序列化
+            if field in ['time_windows', 'moods', 'occasions']:
+                policy_params.append(json.dumps(data[field]))
+            else:
+                policy_params.append(data[field])
+
+    if policy_updates:
+        policy_updates.append('updated_at = CURRENT_TIMESTAMP')
+        policy_params.append(media_id)
+
+        cursor.execute(f'''
+            UPDATE media_policies
+            SET {', '.join(policy_updates)}
+            WHERE media_id = ?
+        ''', policy_params)
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/family/media/<int:media_id>', methods=['DELETE'])
+def delete_media(media_id):
+    """删除媒体（软删除）"""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE media
+        SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (media_id,))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+# ==================== 老人端媒体 API ====================
+
+@app.route('/api/elderly/media/recommended', methods=['GET'])
+def get_recommended_media():
+    """获取推荐媒体（基于时段、心境、场合等策略）"""
+    family_id = request.args.get('family_id')
+    elderly_id = request.args.get('elderly_id')
+    current_mood = request.args.get('mood', '')  # 当前心境
+    occasion = request.args.get('occasion', '')  # 特殊场合
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 获取当前时间
+    now = datetime.now()
+    current_time = now.strftime('%H:%M')
+
+    # 查询符合条件的媒体
+    cursor.execute('''
+        SELECT
+            m.*,
+            p.time_windows,
+            p.moods,
+            p.occasions,
+            p.cooldown,
+            p.priority,
+            p.play_count,
+            p.last_played_at,
+            GROUP_CONCAT(t.tag) as tags
+        FROM media m
+        INNER JOIN media_policies p ON m.id = p.media_id
+        LEFT JOIN media_tags t ON m.id = t.media_id
+        WHERE m.family_id = ? AND m.is_active = 1
+        GROUP BY m.id
+        ORDER BY p.priority DESC, p.play_count ASC
+    ''', (family_id,))
+
+    recommended = []
+    for row in cursor.fetchall():
+        media_dict = dict(row)
+
+        # 解析JSON字段
+        time_windows = json.loads(media_dict['time_windows']) if media_dict['time_windows'] else []
+        moods = json.loads(media_dict['moods']) if media_dict['moods'] else []
+        occasions = json.loads(media_dict['occasions']) if media_dict['occasions'] else []
+
+        # 检查冷却时间
+        if media_dict['last_played_at']:
+            last_played = datetime.fromisoformat(media_dict['last_played_at'])
+            cooldown_minutes = media_dict['cooldown']
+            if now - last_played < timedelta(minutes=cooldown_minutes):
+                continue  # 还在冷却期，跳过
+
+        # 检查时段匹配
+        time_match = not time_windows  # 如果没有设置时段，默认匹配
+        for window in time_windows:
+            if '-' in window:
+                start, end = window.split('-')
+                if start <= current_time <= end:
+                    time_match = True
+                    break
+
+        if not time_match:
+            continue
+
+        # 检查心境匹配
+        mood_match = not moods or not current_mood or current_mood in moods
+        if not mood_match:
+            continue
+
+        # 检查场合匹配
+        occasion_match = not occasions or not occasion or occasion in occasions
+        if not occasion_match:
+            continue
+
+        # 解析标签
+        if media_dict['tags']:
+            media_dict['tags'] = media_dict['tags'].split(',')
+        else:
+            media_dict['tags'] = []
+
+        recommended.append(media_dict)
+
+    conn.close()
+
+    return jsonify({'media': recommended})
+
+@app.route('/api/elderly/media/<int:media_id>/play', methods=['POST'])
+def record_media_play(media_id):
+    """记录媒体播放"""
+    data = request.json
+
+    elderly_id = data.get('elderly_id')
+    duration_watched = data.get('duration_watched', 0)
+    completed = data.get('completed', 0)
+    triggered_by = data.get('triggered_by', 'manual')
+    mood_before = data.get('mood_before', '')
+    mood_after = data.get('mood_after', '')
+
+    if not elderly_id:
+        return jsonify({'error': '缺少elderly_id'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 记录播放历史
+    cursor.execute('''
+        INSERT INTO media_play_history (
+            media_id, elderly_id, duration_watched, completed,
+            triggered_by, mood_before, mood_after
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ''', (media_id, elderly_id, duration_watched, completed,
+          triggered_by, mood_before, mood_after))
+
+    # 更新媒体策略的播放次数和最后播放时间
+    cursor.execute('''
+        UPDATE media_policies
+        SET play_count = play_count + 1,
+            last_played_at = CURRENT_TIMESTAMP
+        WHERE media_id = ?
+    ''', (media_id,))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/elderly/media/<int:media_id>/feedback', methods=['POST'])
+def submit_media_feedback(media_id):
+    """提交媒体反馈（点赞/点踩）"""
+    data = request.json
+
+    elderly_id = data.get('elderly_id')
+    feedback_type = data.get('feedback_type')  # 'like' 或 'dislike'
+
+    if not elderly_id or feedback_type not in ['like', 'dislike']:
+        return jsonify({'error': '参数错误'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 使用 INSERT OR REPLACE 来处理重复反馈
+    cursor.execute('''
+        INSERT OR REPLACE INTO media_feedback (media_id, elderly_id, feedback_type)
+        VALUES (?, ?, ?)
+    ''', (media_id, elderly_id, feedback_type))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/elderly/media/history', methods=['GET'])
+def get_media_history():
+    """获取媒体播放历史"""
+    elderly_id = request.args.get('elderly_id')
+    limit = request.args.get('limit', 50)
+
+    if not elderly_id:
+        return jsonify({'error': '缺少elderly_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        SELECT
+            mph.*,
+            m.title,
+            m.media_type,
+            m.file_path,
+            mf.feedback_type
+        FROM media_play_history mph
+        INNER JOIN media m ON mph.media_id = m.id
+        LEFT JOIN media_feedback mf ON mph.media_id = mf.media_id AND mph.elderly_id = mf.elderly_id
+        WHERE mph.elderly_id = ?
+        ORDER BY mph.played_at DESC
+        LIMIT ?
+    ''', (elderly_id, limit))
+
+    history = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+
+    return jsonify({'history': history})
+
+@app.route('/api/family/media/recent-plays', methods=['GET'])
+def get_recent_plays():
+    """获取最近播放的媒体（家属端查看）"""
+    family_id = request.args.get('family_id')
+    limit = request.args.get('limit', 10)
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        SELECT
+            m.id,
+            m.title,
+            m.media_type,
+            mph.played_at,
+            COUNT(CASE WHEN mf.feedback_type = 'like' THEN 1 END) as likes,
+            COUNT(CASE WHEN mf.feedback_type = 'dislike' THEN 1 END) as dislikes
+        FROM media m
+        INNER JOIN media_play_history mph ON m.id = mph.media_id
+        LEFT JOIN media_feedback mf ON m.id = mf.media_id
+        WHERE m.family_id = ?
+        GROUP BY m.id, mph.played_at
+        ORDER BY mph.played_at DESC
+        LIMIT ?
+    ''', (family_id, limit))
+
+    recent = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+
+    return jsonify({'recent_plays': recent})
+
+# ==================== 静态文件服务 ====================
+
+@app.route('/uploads/<path:filename>')
+def serve_upload(filename):
+    """提供上传文件的访问"""
+    return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
 
 # ==================== 健康检查 ====================
 

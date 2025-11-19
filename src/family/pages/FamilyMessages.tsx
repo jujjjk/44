@@ -3,18 +3,12 @@ import {
   Plus,
   X,
   Send,
-  Mic,
-  Image as ImageIcon,
-  Video,
   Heart,
-  Smile,
   Trash2,
-  Edit2,
-  Play,
   User,
 } from 'lucide-react';
 
-type MessageType = 'text' | 'voice' | 'image' | 'video';
+type MessageType = 'text';
 
 interface FamilyMessage {
   id: string;
@@ -29,12 +23,11 @@ interface FamilyMessage {
 
 /**
  * 家属留言页面
- * 家属可以给老人留语音、视频、文字或图片留言
+ * 家属可以给老人留文字留言
  * 老人端会播放这些留言
  */
 export const FamilyMessages: React.FC = () => {
   const [showComposer, setShowComposer] = useState(false);
-  const [messageType, setMessageType] = useState<MessageType>('text');
   const [messageContent, setMessageContent] = useState('');
 
   // 模拟留言数据
@@ -50,24 +43,6 @@ export const FamilyMessages: React.FC = () => {
     },
     {
       id: '2',
-      type: 'voice',
-      content: '/audio/voice_message_1.mp3',
-      sender: '李美华',
-      timestamp: '今天 08:15',
-      played: true,
-      liked: false,
-    },
-    {
-      id: '3',
-      type: 'video',
-      content: '/video/birthday_greeting.mp4',
-      sender: '张小米',
-      timestamp: '昨天 20:30',
-      played: true,
-      liked: true,
-    },
-    {
-      id: '4',
       type: 'text',
       content: '奶奶，我考试得了第一名！老师表扬我了！',
       sender: '张小米',
@@ -76,16 +51,7 @@ export const FamilyMessages: React.FC = () => {
       liked: true,
     },
     {
-      id: '5',
-      type: 'image',
-      content: '/images/family_photo.jpg',
-      sender: '张晓明',
-      timestamp: '11/12 14:00',
-      played: false,
-      liked: false,
-    },
-    {
-      id: '6',
+      id: '3',
       type: 'text',
       content: '妈妈，周末我们回去看您，给您带了您爱吃的桂花糕！',
       sender: '李美华',
@@ -95,31 +61,9 @@ export const FamilyMessages: React.FC = () => {
     },
   ];
 
-  const messageTypeConfig = {
-    text: { label: '文字留言', icon: Smile, color: 'blue' },
-    voice: { label: '语音留言', icon: Mic, color: 'green' },
-    image: { label: '图片留言', icon: ImageIcon, color: 'orange' },
-    video: { label: '视频留言', icon: Video, color: 'purple' },
-  };
-
-  const getTypeIcon = (type: MessageType) => {
-    const Icon = messageTypeConfig[type].icon;
-    return Icon;
-  };
-
-  const getTypeColor = (type: MessageType) => {
-    const colors = {
-      text: 'bg-blue-50 text-blue-600',
-      voice: 'bg-green-50 text-green-600',
-      image: 'bg-orange-50 text-orange-600',
-      video: 'bg-purple-50 text-purple-600',
-    };
-    return colors[type];
-  };
-
   const handleSendMessage = () => {
     if (!messageContent.trim()) return;
-    console.log('发送留言:', { type: messageType, content: messageContent });
+    console.log('发送留言:', { content: messageContent });
     setMessageContent('');
     setShowComposer(false);
   };
@@ -179,10 +123,7 @@ export const FamilyMessages: React.FC = () => {
 
         {/* 留言卡片列表 */}
         <div className="space-y-3">
-          {messages.map((msg) => {
-            const TypeIcon = getTypeIcon(msg.type);
-
-            return (
+          {messages.map((msg) => (
               <div
                 key={msg.id}
                 className="card p-4 hover:shadow-md transition-shadow"
@@ -216,53 +157,8 @@ export const FamilyMessages: React.FC = () => {
 
                 {/* 留言内容 */}
                 <div className="mb-3">
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`p-2 rounded-lg ${getTypeColor(msg.type)}`}
-                    >
-                      <TypeIcon size={20} />
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      {msg.type === 'text' && (
-                        <p className="text-gray-900">{msg.content}</p>
-                      )}
-
-                      {msg.type === 'voice' && (
-                        <div className="flex items-center gap-3">
-                          <button className="p-3 bg-green-100 hover:bg-green-200 rounded-full transition-colors">
-                            <Play size={20} className="text-green-600" />
-                          </button>
-                          <div className="flex-1">
-                            <div className="h-2 bg-green-100 rounded-full overflow-hidden">
-                              <div className="h-full w-2/3 bg-green-500 rounded-full"></div>
-                            </div>
-                          </div>
-                          <span className="text-sm text-gray-600">1:23</span>
-                        </div>
-                      )}
-
-                      {msg.type === 'image' && (
-                        <div className="aspect-video bg-gray-200 rounded-lg flex items-center justify-center">
-                          <ImageIcon size={48} className="text-gray-400" />
-                        </div>
-                      )}
-
-                      {msg.type === 'video' && (
-                        <div className="aspect-video bg-gray-200 rounded-lg flex items-center justify-center relative">
-                          <Video size={48} className="text-gray-400" />
-                          <button className="absolute inset-0 flex items-center justify-center">
-                            <div className="w-16 h-16 bg-black/50 rounded-full flex items-center justify-center hover:bg-black/70 transition-colors">
-                              <Play
-                                size={32}
-                                className="text-white ml-1"
-                                fill="white"
-                              />
-                            </div>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                  <div className="bg-blue-50 rounded-lg p-4">
+                    <p className="text-gray-900 leading-relaxed">{msg.content}</p>
                   </div>
                 </div>
 
@@ -285,8 +181,7 @@ export const FamilyMessages: React.FC = () => {
                   )}
                 </div>
               </div>
-            );
-          })}
+          ))}
         </div>
 
         {/* 空状态 */}
@@ -319,113 +214,24 @@ export const FamilyMessages: React.FC = () => {
             </div>
 
             {/* 内容区 */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              {/* 留言类型选择 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-3">
-                  选择留言类型
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  {(Object.entries(messageTypeConfig) as [
-                    MessageType,
-                    any
-                  ][]).map(([type, config]) => {
-                    const Icon = config.icon;
-                    return (
-                      <button
-                        key={type}
-                        onClick={() => setMessageType(type)}
-                        className={`p-4 rounded-xl border-2 transition-colors ${
-                          messageType === type
-                            ? 'border-primary-500 bg-primary-50'
-                            : 'border-gray-200 hover:border-gray-300'
-                        }`}
-                      >
-                        <Icon
-                          size={32}
-                          className={`mx-auto mb-2 ${
-                            messageType === type
-                              ? 'text-primary-600'
-                              : 'text-gray-400'
-                          }`}
-                        />
-                        <div className="text-sm font-medium text-gray-900">
-                          {config.label}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
+            <div className="flex-1 overflow-y-auto p-6">
               {/* 文字输入 */}
-              {messageType === 'text' && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    留言内容
-                  </label>
-                  <textarea
-                    value={messageContent}
-                    onChange={(e) => setMessageContent(e.target.value)}
-                    placeholder="输入您想对老人说的话..."
-                    rows={6}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg resize-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                  />
-                  <p className="text-xs text-gray-500 mt-1">
-                    {messageContent.length} / 500 字
-                  </p>
-                </div>
-              )}
-
-              {/* 语音录制 */}
-              {messageType === 'voice' && (
-                <div className="text-center py-8">
-                  <button className="w-24 h-24 bg-green-500 hover:bg-green-600 rounded-full flex items-center justify-center mx-auto mb-4 transition-colors">
-                    <Mic size={48} className="text-white" />
-                  </button>
-                  <p className="text-sm text-gray-600 mb-2">
-                    点击按钮开始录音
-                  </p>
-                  <p className="text-xs text-gray-500">最长 60 秒</p>
-                </div>
-              )}
-
-              {/* 图片上传 */}
-              {messageType === 'image' && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    选择图片
-                  </label>
-                  <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-primary-400 transition-colors cursor-pointer">
-                    <ImageIcon
-                      size={48}
-                      className="mx-auto text-gray-400 mb-3"
-                    />
-                    <p className="text-sm text-gray-600 mb-1">
-                      点击上传图片
-                    </p>
-                    <p className="text-xs text-gray-500">支持 JPG、PNG 格式</p>
-                  </div>
-                </div>
-              )}
-
-              {/* 视频上传 */}
-              {messageType === 'video' && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    选择视频
-                  </label>
-                  <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-primary-400 transition-colors cursor-pointer">
-                    <Video size={48} className="mx-auto text-gray-400 mb-3" />
-                    <p className="text-sm text-gray-600 mb-1">
-                      点击上传视频
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      支持 MP4 格式，最大 100MB
-                    </p>
-                  </div>
-                </div>
-              )}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  留言内容
+                </label>
+                <textarea
+                  value={messageContent}
+                  onChange={(e) => setMessageContent(e.target.value)}
+                  placeholder="输入您想对老人说的话..."
+                  rows={8}
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg resize-none focus:ring-2 focus:ring-primary-500 focus:border-transparent text-base"
+                  maxLength={500}
+                />
+                <p className="text-xs text-gray-500 mt-2">
+                  {messageContent.length} / 500 字
+                </p>
+              </div>
             </div>
 
             {/* 底部按钮 */}
@@ -438,7 +244,7 @@ export const FamilyMessages: React.FC = () => {
               </button>
               <button
                 onClick={handleSendMessage}
-                disabled={messageType === 'text' && !messageContent.trim()}
+                disabled={!messageContent.trim()}
                 className="flex-1 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 <Send size={18} />

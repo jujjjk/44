@@ -4,12 +4,14 @@ import { AvatarStage } from '../components/AvatarStage';
 import { MedicationCard } from '../components/MedicationCard';
 import { MoodBoard } from '../components/MoodBoard';
 import { MemoryPlayer } from '../components/MemoryPlayer';
+import { MediaPlayer } from '../components/MediaPlayer';
 import { EmergencySheet } from '../components/EmergencySheet';
 import { ScheduleList } from '../components/ScheduleList';
 import { ScheduleReminder } from '../components/ScheduleReminder';
 import { ToastMessage } from '../components/ToastMessage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import * as scheduleService from '../services/scheduleService';
+import * as mediaService from '../services/mediaService';
 
 /**
  * 老人端主页
@@ -18,7 +20,7 @@ import * as scheduleService from '../services/scheduleService';
  */
 export const HomePage: React.FC = () => {
   const [activeOverlay, setActiveOverlay] = useState<
-    'none' | 'medication' | 'mood' | 'memory' | 'emergency' | 'schedule'
+    'none' | 'medication' | 'mood' | 'memory' | 'emergency' | 'schedule' | 'media'
   >('none');
   const [isAvatarActive, setIsAvatarActive] = useState(false);
   const [memoryMode, setMemoryMode] = useState<'pip' | 'fullscreen'>('fullscreen');
@@ -31,7 +33,10 @@ export const HomePage: React.FC = () => {
   const [reminderSchedule, setReminderSchedule] = useState<scheduleService.Schedule | null>(null);
   const [shownReminders, setShownReminders] = useState<Set<number>>(new Set());
   const [postponedReminders, setPostponedReminders] = useState<Map<number, Date>>(new Map()); // 记录推迟的日程和推迟到的时间
+  const [recommendedMedia, setRecommendedMedia] = useState<mediaService.RecommendedMedia[]>([]);
+  const [loadingMedia, setLoadingMedia] = useState(false);
   const familyId = 'family_001'; // 实际使用时从用户上下文获取
+  const elderlyId = 1; // 老人用户ID，实际使用时从用户上下文获取
 
   // 加载今日日程
   useEffect(() => {
@@ -40,6 +45,20 @@ export const HomePage: React.FC = () => {
     const interval = setInterval(loadTodaySchedules, 60000);
     return () => clearInterval(interval);
   }, []);
+
+  // 加载推荐媒体
+  const loadRecommendedMedia = async () => {
+    try {
+      setLoadingMedia(true);
+      const media = await mediaService.getRecommendedMedia(familyId, elderlyId);
+      setRecommendedMedia(media);
+      console.log('加载到推荐媒体:', media.length, '个');
+    } catch (error) {
+      console.error('加载推荐媒体失败:', error);
+    } finally {
+      setLoadingMedia(false);
+    }
+  };
 
 
   // 检测日程到达时间
@@ -185,9 +204,10 @@ export const HomePage: React.FC = () => {
     setActiveOverlay('emergency');
   };
 
-  const handlePhotosClick = () => {
-    setCurrentMediaIndex(0); // 从第一张开始
-    setActiveOverlay('memory');
+  const handlePhotosClick = async () => {
+    // 加载推荐媒体
+    await loadRecommendedMedia();
+    setActiveOverlay('media');
   };
 
   const handleNextMedia = () => {
@@ -457,6 +477,15 @@ export const HomePage: React.FC = () => {
             setActiveOverlay('none');
             setToastMessage({ type: 'calling', message: '正在拨打 120...' });
           }}
+          onClose={() => setActiveOverlay('none')}
+        />
+      )}
+
+      {/* 叠加层 - 智能媒体播放器 */}
+      {activeOverlay === 'media' && recommendedMedia.length > 0 && (
+        <MediaPlayer
+          familyId={familyId}
+          elderlyId={elderlyId}
           onClose={() => setActiveOverlay('none')}
         />
       )}

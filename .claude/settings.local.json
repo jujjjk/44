@@ -15,7 +15,13 @@
       "Bash(curl:*)",
       "Bash(python app.py:*)",
       "Bash(npm run build:elderly:web:*)",
-      "Bash(npx vite build:*)"
+      "Bash(npx vite build:*)",
+      "Bash(timeout /t 5)",
+      "Bash(netstat:*)",
+      "Bash(findstr:*)",
+      "Bash(python -m json.tool:*)",
+      "Bash(python:*)",
+      "Bash(tasklist:*)"
     ],
     "deny": [],
     "ask": []
