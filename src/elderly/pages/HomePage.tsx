@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Mic, Users, Image } from 'lucide-react';
 import { AvatarStage } from '../components/AvatarStage';
 import { MedicationCard } from '../components/MedicationCard';
@@ -6,8 +6,10 @@ import { MoodBoard } from '../components/MoodBoard';
 import { MemoryPlayer } from '../components/MemoryPlayer';
 import { EmergencySheet } from '../components/EmergencySheet';
 import { ScheduleList } from '../components/ScheduleList';
+import { ScheduleReminder } from '../components/ScheduleReminder';
 import { ToastMessage } from '../components/ToastMessage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import * as scheduleService from '../services/scheduleService';
 
 /**
  * 老人端主页
@@ -25,6 +27,124 @@ export const HomePage: React.FC = () => {
   const [currentMediaIndex, setCurrentMediaIndex] = useState(0);
   const [sdkStatus, setSDKStatus] = useState<'loading' | 'ready' | 'error' | 'config-missing'>('loading');
   const [wsStatus, setWSStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [todaySchedules, setTodaySchedules] = useState<scheduleService.Schedule[]>([]);
+  const [reminderSchedule, setReminderSchedule] = useState<scheduleService.Schedule | null>(null);
+  const [shownReminders, setShownReminders] = useState<Set<number>>(new Set());
+  const [postponedReminders, setPostponedReminders] = useState<Map<number, Date>>(new Map()); // 记录推迟的日程和推迟到的时间
+  const familyId = 'family_001'; // 实际使用时从用户上下文获取
+
+  // 加载今日日程
+  useEffect(() => {
+    loadTodaySchedules();
+    // 每分钟刷新一次
+    const interval = setInterval(loadTodaySchedules, 60000);
+    return () => clearInterval(interval);
+  }, []);
+
+
+  // 检测日程到达时间
+  useEffect(() => {
+    const checkScheduleTime = () => {
+      const now = new Date();
+
+      // 遍历今日日程，查找需要提醒的
+      todaySchedules.forEach((schedule) => {
+        if (!schedule.id) return;
+
+        // 已经提醒过的跳过
+        if (shownReminders.has(schedule.id)) return;
+
+        // 检查是否被推迟，如果被推迟且未到推迟时间，则跳过
+        const postponedTime = postponedReminders.get(schedule.id);
+        if (postponedTime && now < postponedTime) {
+          console.log(`日程 ${schedule.title} 已推迟到 ${postponedTime.toLocaleTimeString()}，暂不提醒`);
+          return;
+        }
+
+        // 如果已过推迟时间，清除推迟记录
+        if (postponedTime && now >= postponedTime) {
+          console.log(`日程 ${schedule.title} 推迟时间已到，现在提醒`);
+          setPostponedReminders(prev => {
+            const newMap = new Map(prev);
+            newMap.delete(schedule.id!);
+            return newMap;
+          });
+        }
+
+        const scheduleTime = new Date(schedule.schedule_time);
+        const diffMinutes = (scheduleTime.getTime() - now.getTime()) / (1000 * 60);
+
+        // 到达时间（允许 1 分钟误差）
+        if (diffMinutes <= 1 && diffMinutes >= -1) {
+          console.log('日程到达时间，显示提醒:', schedule.title);
+
+          // 构建提醒内容
+          const timeStr = scheduleService.formatTime(schedule.schedule_time);
+          const typeLabel = scheduleService.getScheduleTypeLabel(schedule.schedule_type || 'other');
+          let reminderText = `${timeStr}，${typeLabel}提醒：${schedule.title}`;
+
+          // 如果有描述，添加描述
+          if (schedule.description) {
+            reminderText += `。${schedule.description}`;
+          }
+
+          // 添加操作询问
+          reminderText += `。请问您要标记完成、推迟执行，还是忽略行程？`;
+
+          // 推送播报内容到数字人
+          sendToAvatar(reminderText);
+
+          // 显示弹窗提醒
+          setReminderSchedule(schedule);
+          setShownReminders(prev => new Set(prev).add(schedule.id!));
+        }
+      });
+    };
+
+    // 每 10 秒检查一次
+    const interval = setInterval(checkScheduleTime, 10000);
+    checkScheduleTime(); // 立即执行一次
+
+    return () => clearInterval(interval);
+  }, [todaySchedules, shownReminders, postponedReminders]);
+
+  const loadTodaySchedules = async () => {
+    try {
+      const now = new Date().toLocaleTimeString('zh-CN');
+      console.log(`[${now}] 自动检查日程更新...`);
+      const data = await scheduleService.getTodaySchedules(familyId);
+      setTodaySchedules(data);
+      console.log(`[${now}] 加载到 ${data.length} 条日程`);
+    } catch (error) {
+      console.error('加载今日日程失败:', error);
+    }
+  };
+
+
+  // 向数字人推送播报内容
+  const sendToAvatar = async (text: string) => {
+    try {
+      console.log('向数字人推送播报内容:', text);
+      const response = await fetch('http://127.0.0.1:5000/transparent-pass', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          user: 'User',
+          text: text,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`推送播报失败: ${response.statusText}`);
+      }
+
+      console.log('播报内容推送成功');
+    } catch (error) {
+      console.error('推送播报内容错误:', error);
+    }
+  };
 
   // 模拟媒体库数据
   const mediaLibrary = [
@@ -85,6 +205,58 @@ export const HomePage: React.FC = () => {
   const handleSelectMedia = (index: number) => {
     setCurrentMediaIndex(index);
   };
+
+  // 获取临近日程（前后30分钟内）
+  const getNextSchedule = () => {
+    if (todaySchedules.length === 0) return null;
+
+    const now = new Date();
+    const sorted = scheduleService.sortSchedulesByTime(todaySchedules);
+
+    // 查找在时间窗口内的日程（前30分钟到后30分钟）
+    for (const schedule of sorted) {
+      const scheduleTime = new Date(schedule.schedule_time);
+      const diffMinutes = (scheduleTime.getTime() - now.getTime()) / (1000 * 60);
+
+      // 如果在前后30分钟范围内，显示这个日程
+      if (diffMinutes >= -30 && diffMinutes <= 30) {
+        return schedule;
+      }
+
+      // 如果日程还在30分钟之后，也显示（即将到来）
+      if (diffMinutes > 30) {
+        return schedule;
+      }
+    }
+
+    // 如果所有日程都已过期超过30分钟，不显示任何日程
+    return null;
+  };
+
+  // 获取临近的药物提醒（前后30分钟内）
+  const getNearbyMedicationReminder = () => {
+    if (todaySchedules.length === 0) return null;
+
+    const now = new Date();
+
+    // 查找前后30分钟内的药物提醒
+    for (const schedule of todaySchedules) {
+      if (schedule.schedule_type !== 'medication') continue;
+
+      const scheduleTime = new Date(schedule.schedule_time);
+      const diffMinutes = (scheduleTime.getTime() - now.getTime()) / (1000 * 60);
+
+      // 如果在前后30分钟范围内，返回这个药物提醒
+      if (diffMinutes >= -30 && diffMinutes <= 30) {
+        return schedule;
+      }
+    }
+
+    return null;
+  };
+
+  const nextSchedule = getNextSchedule();
+  const nearbyMedication = getNearbyMedicationReminder();
 
   return (
     <div className="h-screen w-full relative elderly-mode overflow-hidden">
@@ -165,12 +337,16 @@ export const HomePage: React.FC = () => {
             </p>
           </div>
 
-          <button
-            onClick={() => setActiveOverlay('schedule')}
-            className="text-2xl font-bold bg-white/20 backdrop-blur-sm px-4 py-2 rounded-full hover:bg-white/30 active:scale-95 transition-all"
-          >
-            ⏰ 08:30 喝水
-          </button>
+          {nextSchedule && (
+            <button
+              onClick={() => setActiveOverlay('schedule')}
+              className="text-xl font-bold bg-white/20 backdrop-blur-sm px-4 py-2 rounded-full hover:bg-white/30 active:scale-95 transition-all"
+            >
+              {scheduleService.getScheduleTypeIcon(nextSchedule.schedule_type || 'other')}{' '}
+              {scheduleService.formatTime(nextSchedule.schedule_time)}{' '}
+              {nextSchedule.title}
+            </button>
+          )}
         </div>
       </div>
 
@@ -287,7 +463,10 @@ export const HomePage: React.FC = () => {
 
       {/* 叠加层 - 日程列表 */}
       {activeOverlay === 'schedule' && (
-        <ScheduleList onClose={() => setActiveOverlay('none')} />
+        <ScheduleList
+          schedules={todaySchedules}
+          onClose={() => setActiveOverlay('none')}
+        />
       )}
 
       {/* Toast 消息提示 */}
@@ -308,14 +487,143 @@ export const HomePage: React.FC = () => {
         />
       )}
 
+      {/* 日程提醒弹窗 */}
+      {reminderSchedule && (
+        <ScheduleReminder
+          schedule={reminderSchedule}
+          onComplete={async () => {
+            try {
+              if (reminderSchedule.id) {
+                // 更新日程状态为已完成
+                await scheduleService.updateScheduleStatus(reminderSchedule.id, 'completed');
+              }
+              setReminderSchedule(null);
+              setToastMessage({ type: 'success', message: '已标记完成' });
+              // 重新加载日程列表
+              loadTodaySchedules();
+            } catch (error) {
+              console.error('标记完成失败:', error);
+              setToastMessage({ type: 'info', message: '标记完成失败，请稍后重试' });
+            }
+          }}
+          onSkip={async () => {
+            try {
+              if (reminderSchedule.id) {
+                // 更新日程状态为已忽略
+                await scheduleService.updateScheduleStatus(reminderSchedule.id, 'skipped');
+              }
+              setReminderSchedule(null);
+              setToastMessage({ type: 'info', message: '已忽略此行程' });
+              // 重新加载日程列表
+              loadTodaySchedules();
+            } catch (error) {
+              console.error('忽略行程失败:', error);
+              setToastMessage({ type: 'info', message: '操作失败，请稍后重试' });
+            }
+          }}
+          onDismiss={async () => {
+            if (!reminderSchedule) return;
+
+            console.log('推迟执行日程:', reminderSchedule);
+
+            try {
+              // 计算10分钟后的时间
+              const postponedTime = new Date();
+              postponedTime.setMinutes(postponedTime.getMinutes() + 10);
+
+              // 如果是每日重复的日程，只推迟当前实例
+              if (reminderSchedule.repeat_type === 'daily') {
+                // 记录推迟时间到 postponedReminders Map
+                setPostponedReminders(prev => {
+                  const newMap = new Map(prev);
+                  newMap.set(reminderSchedule.id!, postponedTime);
+                  return newMap;
+                });
+                // 从已显示列表中移除，允许再次提醒
+                setShownReminders(prev => {
+                  const newSet = new Set(prev);
+                  if (reminderSchedule.id) newSet.delete(reminderSchedule.id);
+                  return newSet;
+                });
+                console.log(`每日重复日程已推迟到 ${postponedTime.toLocaleTimeString()}，原日程保持不变`);
+                setReminderSchedule(null);
+                setToastMessage({ type: 'info', message: '已推迟执行，10分钟后再次提醒' });
+              } else {
+                // 如果是一次性日程，更新数据库中的 schedule_time
+                const response = await fetch(
+                  `http://localhost:8000/api/family/schedules/${reminderSchedule.id}`,
+                  {
+                    method: 'PUT',
+                    headers: {
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                      family_id: reminderSchedule.family_id,
+                      title: reminderSchedule.title,
+                      description: reminderSchedule.description,
+                      schedule_type: reminderSchedule.schedule_type,
+                      schedule_time: postponedTime.toISOString(),
+                      repeat_type: reminderSchedule.repeat_type,
+                      repeat_days: reminderSchedule.repeat_days,
+                      auto_remind: reminderSchedule.auto_remind,
+                      status: 'pending', // 推迟后重置为pending状态
+                    }),
+                  }
+                );
+
+                if (response.ok) {
+                  console.log('一次性日程时间已更新为10分钟后:', postponedTime.toISOString());
+                  setReminderSchedule(null);
+                  setToastMessage({ type: 'info', message: '已推迟执行，10分钟后再次提醒' });
+                  // 从已显示列表中移除，允许10分钟后再次提醒
+                  setShownReminders(prev => {
+                    const newSet = new Set(prev);
+                    if (reminderSchedule.id) newSet.delete(reminderSchedule.id);
+                    return newSet;
+                  });
+                  // 重新加载日程列表
+                  loadTodaySchedules();
+                } else {
+                  const errorText = await response.text();
+                  console.error('更新失败响应:', errorText);
+                  throw new Error('更新日程时间失败');
+                }
+              }
+            } catch (error) {
+              console.error('推迟执行失败:', error);
+              setToastMessage({ type: 'info', message: '推迟执行失败，请重试' });
+            }
+          }}
+          onMissed={async () => {
+            try {
+              if (reminderSchedule?.id) {
+                console.log('30分钟无操作，自动标记为已错过:', reminderSchedule.title);
+                // 更新日程状态为已错过
+                await scheduleService.updateScheduleStatus(reminderSchedule.id, 'missed');
+              }
+              setReminderSchedule(null);
+              setToastMessage({ type: 'info', message: '日程已自动标记为已错过' });
+              // 重新加载日程列表
+              loadTodaySchedules();
+            } catch (error) {
+              console.error('标记已错过失败:', error);
+              setReminderSchedule(null);
+            }
+          }}
+        />
+      )}
+
         {/* 调试按钮 - 方便演示 */}
         <div className="absolute right-4 flex flex-col gap-3 opacity-30 hover:opacity-100 transition-opacity z-40" style={{ bottom: '50%' }}>
-          <button
-            onClick={() => setActiveOverlay('medication')}
-            className="w-16 h-16 flex items-center justify-center bg-blue-600 text-white text-3xl rounded-full shadow-2xl backdrop-blur-sm hover:scale-110 active:scale-95 transition-all"
-          >
-            💊
-          </button>
+          {/* 药物提醒按钮 - 只在前后30分钟有药物提醒时显示 */}
+          {nearbyMedication && (
+            <button
+              onClick={() => setActiveOverlay('medication')}
+              className="w-16 h-16 flex items-center justify-center bg-blue-600 text-white text-3xl rounded-full shadow-2xl backdrop-blur-sm hover:scale-110 active:scale-95 transition-all"
+            >
+              💊
+            </button>
+          )}
           <button
             onClick={() => setActiveOverlay('mood')}
             className="w-16 h-16 flex items-center justify-center bg-amber-500 text-white text-3xl rounded-full shadow-2xl backdrop-blur-sm hover:scale-110 active:scale-95 transition-all"

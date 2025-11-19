@@ -18,7 +18,7 @@ import { TrendChart } from '../components/TrendChart';
  */
 
 interface DashboardProps {
-  onNavigate?: (page: 'interaction' | 'messages' | 'care' | 'alerts') => void;
+  onNavigate?: (page: 'interaction' | 'messages' | 'care' | 'alerts' | 'media') => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {

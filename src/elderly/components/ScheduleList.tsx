@@ -1,5 +1,6 @@
 import React from 'react';
 import { X, Clock } from 'lucide-react';
+import * as scheduleService from '../services/scheduleService';
 
 interface ScheduleItem {
   time: string;
@@ -8,6 +9,7 @@ interface ScheduleItem {
 }
 
 interface ScheduleListProps {
+  schedules?: scheduleService.Schedule[];
   onClose: () => void;
 }
 
@@ -15,9 +17,9 @@ interface ScheduleListProps {
  * 日程列表组件
  * 显示今日所有待办事项
  */
-export const ScheduleList: React.FC<ScheduleListProps> = ({ onClose }) => {
-  // 模拟今日日程数据
-  const schedules: ScheduleItem[] = [
+export const ScheduleList: React.FC<ScheduleListProps> = ({ schedules: propSchedules, onClose }) => {
+  // 使用传入的日程数据，或使用模拟数据
+  const mockSchedules: ScheduleItem[] = [
     { time: '08:30', title: '喝水', type: 'other' },
     { time: '09:00', title: '早药时间 - 氯沙坦', type: 'medication' },
     { time: '12:00', title: '午餐', type: 'meal' },
@@ -28,6 +30,15 @@ export const ScheduleList: React.FC<ScheduleListProps> = ({ onClose }) => {
     { time: '18:30', title: '晚药时间', type: 'medication' },
     { time: '21:00', title: '准备睡觉', type: 'activity' },
   ];
+
+  // 将 API 数据转换为组件使用的格式
+  const schedules: ScheduleItem[] = propSchedules
+    ? scheduleService.sortSchedulesByTime(propSchedules).map((schedule) => ({
+        time: scheduleService.formatTime(schedule.schedule_time),
+        title: schedule.title + (schedule.description ? ` - ${schedule.description}` : ''),
+        type: (schedule.schedule_type || 'other') as any,
+      }))
+    : mockSchedules;
 
   const getTypeColor = (type: string) => {
     switch (type) {

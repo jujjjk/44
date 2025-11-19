@@ -13,10 +13,11 @@ import {
   HeartPulse,
   Bell,
   MessageCircle,
+  Image,
 } from 'lucide-react';
 import '../index.css';
 
-type Page = 'dashboard' | 'messages' | 'care' | 'alerts' | 'interaction';
+type Page = 'dashboard' | 'messages' | 'care' | 'alerts' | 'interaction' | 'media';
 
 /**
  * 家属端应用
@@ -51,6 +52,7 @@ function FamilyApp() {
   const navigation = [
     { id: 'dashboard' as const, label: '概览', shortLabel: '概览', icon: LayoutDashboard },
     { id: 'messages' as const, label: '家属留言', shortLabel: '留言', icon: MessageSquare },
+    { id: 'media' as const, label: '媒体库', shortLabel: '媒体', icon: Image },
     { id: 'care' as const, label: '护理计划', shortLabel: '护理', icon: HeartPulse },
     { id: 'alerts' as const, label: '告警', shortLabel: '告警', icon: Bell },
     { id: 'interaction' as const, label: '交互记录', shortLabel: '交互', icon: MessageCircle },
@@ -62,6 +64,8 @@ function FamilyApp() {
         return <Dashboard onNavigate={setCurrentPage} />;
       case 'messages':
         return <FamilyMessages />;
+      case 'media':
+        return <MediaLibrary />;
       case 'care':
         return <CarePlan />;
       case 'alerts':

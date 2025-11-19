@@ -11,7 +11,11 @@
       "Bash(robocopy:*)",
       "Bash(start KinEcho.exe)",
       "Bash(npx tsc:*)",
-      "Bash(npx vite build --config vite.config.elderly.ts)"
+      "Bash(npx vite build --config vite.config.elderly.ts)",
+      "Bash(curl:*)",
+      "Bash(python app.py:*)",
+      "Bash(npm run build:elderly:web:*)",
+      "Bash(npx vite build:*)"
     ],
     "deny": [],
     "ask": []
