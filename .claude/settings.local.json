@@ -21,7 +21,10 @@
       "Bash(findstr:*)",
       "Bash(python -m json.tool:*)",
       "Bash(python:*)",
-      "Bash(tasklist:*)"
+      "Bash(tasklist:*)",
+      "Bash(sqlite3:*)",
+      "Bash(taskkill:*)",
+      "Bash(timeout /t 2)"
     ],
     "deny": [],
     "ask": []

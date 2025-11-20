@@ -12,6 +12,7 @@ import { ToastMessage } from '../components/ToastMessage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import * as scheduleService from '../services/scheduleService';
 import * as mediaService from '../services/mediaService';
+import * as messageService from '../services/messageService';
 
 /**
  * 老人端主页
@@ -35,6 +36,7 @@ export const HomePage: React.FC = () => {
   const [postponedReminders, setPostponedReminders] = useState<Map<number, Date>>(new Map()); // 记录推迟的日程和推迟到的时间
   const [recommendedMedia, setRecommendedMedia] = useState<mediaService.RecommendedMedia[]>([]);
   const [loadingMedia, setLoadingMedia] = useState(false);
+  const [playedMessages, setPlayedMessages] = useState<Set<number>>(new Set()); // 记录已播报的留言ID
   const familyId = 'family_001'; // 实际使用时从用户上下文获取
   const elderlyId = 1; // 老人用户ID，实际使用时从用户上下文获取
 
@@ -139,6 +141,55 @@ export const HomePage: React.FC = () => {
     }
   };
 
+  // 检查并播报待播放的留言
+  const checkAndPlayMessages = async () => {
+    try {
+      const now = new Date().toLocaleTimeString('zh-CN');
+      console.log(`[${now}] 检查待播放留言...`);
+
+      const pendingMessages = await messageService.getPendingMessages(familyId);
+
+      if (pendingMessages.length > 0) {
+        console.log(`发现 ${pendingMessages.length} 条待播放留言`);
+
+        for (const message of pendingMessages) {
+          // 检查是否已经播报过（避免重复播报）
+          if (!playedMessages.has(message.id)) {
+            console.log(`播报留言 ID: ${message.id} - 来自${message.sender_relation}${message.sender_name}`);
+
+            // 推送到数字人播报
+            await messageService.playMessageOnAvatar(message);
+
+            // 显示Toast字幕提示（30秒）
+            const toastText = `来自${message.sender_relation}${message.sender_name}的留言：${message.content}`;
+            setToastMessage({ type: 'info', message: toastText });
+
+            // 30秒后自动关闭Toast
+            setTimeout(() => {
+              setToastMessage(null);
+            }, 30000);
+
+            // 标记为已播放
+            await messageService.markAsPlayed(message.id);
+
+            // 记录已播报
+            setPlayedMessages((prev) => new Set(prev).add(message.id));
+
+            console.log(`留言 ID: ${message.id} 播报完成`);
+          }
+        }
+      }
+    } catch (error) {
+      console.error('检查并播报留言失败:', error);
+    }
+  };
+
+  // 定时检查待播放留言（每分钟检查一次）
+  useEffect(() => {
+    checkAndPlayMessages(); // 立即执行一次
+    const interval = setInterval(checkAndPlayMessages, 60000); // 每分钟检查
+    return () => clearInterval(interval);
+  }, [playedMessages]);
 
   // 向数字人推送播报内容
   const sendToAvatar = async (text: string) => {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Plus,
   X,
@@ -7,6 +7,7 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
+import * as messageService from '../services/messageService';
 
 type MessageType = 'text';
 
@@ -15,9 +16,12 @@ interface FamilyMessage {
   type: MessageType;
   content: string;
   sender: string;
+  senderRelation: string; // 留言人称呼（如：儿子、女儿、孙女等）
   senderAvatar?: string;
-  timestamp: string;
+  timestamp: string; // 留言创建时间
+  scheduledTime?: string; // 预约播报时间（家属指定）
   played: boolean;
+  playedAt?: string; // 实际播报时间（系统记录）
   liked: boolean;
 }
 
@@ -29,48 +33,113 @@ interface FamilyMessage {
 export const FamilyMessages: React.FC = () => {
   const [showComposer, setShowComposer] = useState(false);
   const [messageContent, setMessageContent] = useState('');
+  const [senderName, setSenderName] = useState('');
+  const [senderRelation, setSenderRelation] = useState('');
+  const [scheduledTime, setScheduledTime] = useState('');
+  const [messages, setMessages] = useState<FamilyMessage[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // 模拟留言数据
-  const messages: FamilyMessage[] = [
-    {
-      id: '1',
-      type: 'text',
-      content: '妈，今天天气不错，记得出去散散步哦！',
-      sender: '张晓明',
-      timestamp: '今天 09:30',
-      played: true,
-      liked: true,
-    },
-    {
-      id: '2',
-      type: 'text',
-      content: '奶奶，我考试得了第一名！老师表扬我了！',
-      sender: '张小米',
-      timestamp: '昨天 16:20',
-      played: true,
-      liked: true,
-    },
-    {
-      id: '3',
-      type: 'text',
-      content: '妈妈，周末我们回去看您，给您带了您爱吃的桂花糕！',
-      sender: '李美华',
-      timestamp: '11/11 18:45',
-      played: true,
-      liked: true,
-    },
-  ];
+  const FAMILY_ID = 'family_001'; // 暂时硬编码，后续可从用户登录信息获取
 
-  const handleSendMessage = () => {
-    if (!messageContent.trim()) return;
-    console.log('发送留言:', { content: messageContent });
-    setMessageContent('');
-    setShowComposer(false);
+  // 加载留言列表
+  const loadMessages = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const data = await messageService.getFamilyMessages(FAMILY_ID);
+
+      // 转换后端数据格式为前端格式
+      const formattedMessages: FamilyMessage[] = data.map((msg) => ({
+        id: String(msg.id),
+        type: 'text' as MessageType,
+        content: msg.content,
+        sender: msg.sender_name,
+        senderRelation: msg.sender_relation,
+        timestamp: messageService.formatDateTime(msg.created_at),
+        scheduledTime: messageService.formatDateTime(msg.scheduled_time),
+        played: msg.played,
+        playedAt: msg.played_at ? messageService.formatDateTime(msg.played_at) : undefined,
+        liked: msg.liked,
+      }));
+
+      setMessages(formattedMessages);
+    } catch (err) {
+      console.error('加载留言失败:', err);
+      setError('加载留言失败，请稍后重试');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleDelete = (msgId: string) => {
-    if (confirm('确定要删除这条留言吗？')) {
-      console.log('删除留言:', msgId);
+  // 组件挂载时加载留言
+  useEffect(() => {
+    loadMessages();
+  }, []);
+
+  const handleSendMessage = async () => {
+    if (!messageContent.trim()) {
+      alert('请输入留言内容');
+      return;
+    }
+    if (!senderName.trim()) {
+      alert('请输入您的姓名');
+      return;
+    }
+    if (!senderRelation) {
+      alert('请选择您与老人的关系');
+      return;
+    }
+    if (!scheduledTime) {
+      alert('请选择播报时间');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      await messageService.createMessage({
+        family_id: FAMILY_ID,
+        content: messageContent,
+        sender_name: senderName,
+        sender_relation: senderRelation,
+        scheduled_time: scheduledTime,
+      });
+
+      // 发送成功，重新加载列表
+      await loadMessages();
+
+      // 清空表单
+      setMessageContent('');
+      setSenderName('');
+      setSenderRelation('');
+      setScheduledTime('');
+      setShowComposer(false);
+    } catch (err) {
+      console.error('发送留言失败:', err);
+      alert('发送留言失败，请稍后重试');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDelete = async (msgId: string) => {
+    if (!confirm('确定要删除这条留言吗？')) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+      await messageService.deleteMessage(Number(msgId));
+
+      // 删除成功，重新加载列表
+      await loadMessages();
+
+      alert('留言删除成功');
+    } catch (err) {
+      console.error('删除留言失败:', err);
+      alert('删除留言失败，请稍后重试');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -97,10 +166,25 @@ export const FamilyMessages: React.FC = () => {
         </div>
       </div>
 
+      {/* 错误提示 */}
+      {error && (
+        <div className="mx-4 mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
+          {error}
+        </div>
+      )}
+
       {/* 留言列表 */}
       <div className="px-4 py-4">
+        {/* 加载状态 */}
+        {loading && messages.length === 0 && (
+          <div className="text-center py-12">
+            <p className="text-gray-500">加载中...</p>
+          </div>
+        )}
+
         {/* 统计卡片 */}
-        <div className="grid grid-cols-3 gap-3 mb-4">
+        {!loading && messages.length > 0 && (
+          <div className="grid grid-cols-3 gap-3 mb-4">
           <div className="card p-3 text-center">
             <div className="text-2xl font-bold text-primary-600">
               {messages.length}
@@ -120,9 +204,11 @@ export const FamilyMessages: React.FC = () => {
             <div className="text-xs text-gray-600 mt-1">老人点赞</div>
           </div>
         </div>
+        )}
 
         {/* 留言卡片列表 */}
-        <div className="space-y-3">
+        {!loading && messages.length > 0 && (
+          <div className="space-y-3">
           {messages.map((msg) => (
               <div
                 key={msg.id}
@@ -137,6 +223,11 @@ export const FamilyMessages: React.FC = () => {
                     <div>
                       <div className="font-medium text-gray-900">
                         {msg.sender}
+                        {msg.senderRelation && (
+                          <span className="text-sm text-gray-500 ml-2">
+                            ({msg.senderRelation})
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-gray-500">
                         {msg.timestamp}
@@ -162,30 +253,48 @@ export const FamilyMessages: React.FC = () => {
                   </div>
                 </div>
 
-                {/* 底部：状态标签 */}
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`px-2 py-1 rounded-full text-xs font-medium ${
-                      msg.played
-                        ? 'bg-green-100 text-green-700'
-                        : 'bg-gray-100 text-gray-600'
-                    }`}
-                  >
-                    {msg.played ? '✓ 已播放' : '未播放'}
-                  </span>
-                  {msg.liked && (
-                    <span className="px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700 flex items-center gap-1">
-                      <Heart size={12} fill="currentColor" />
-                      老人喜欢
+                {/* 底部：状态标签和时间信息 */}
+                <div className="flex flex-col gap-2">
+                  {/* 预约播报时间 */}
+                  {msg.scheduledTime && (
+                    <div className="text-xs text-gray-600">
+                      ⏰ 预约播报：{msg.scheduledTime}
+                    </div>
+                  )}
+
+                  {/* 状态标签 */}
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-1 rounded-full text-xs font-medium ${
+                        msg.played
+                          ? 'bg-green-100 text-green-700'
+                          : 'bg-gray-100 text-gray-600'
+                      }`}
+                    >
+                      {msg.played ? '✓ 已播放' : '未播放'}
                     </span>
+                    {msg.liked && (
+                      <span className="px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700 flex items-center gap-1">
+                        <Heart size={12} fill="currentColor" />
+                        老人喜欢
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 实际播报时间 */}
+                  {msg.played && msg.playedAt && (
+                    <div className="text-xs text-green-600">
+                      🔊 实际播报：{msg.playedAt}
+                    </div>
                   )}
                 </div>
               </div>
           ))}
         </div>
+        )}
 
         {/* 空状态 */}
-        {messages.length === 0 && (
+        {!loading && messages.length === 0 && (
           <div className="text-center py-12">
             <p className="text-gray-500 mb-4">还没有留言</p>
             <button
@@ -215,6 +324,73 @@ export const FamilyMessages: React.FC = () => {
 
             {/* 内容区 */}
             <div className="flex-1 overflow-y-auto p-6">
+              {/* 发送者姓名 */}
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  您的姓名
+                </label>
+                <input
+                  type="text"
+                  value={senderName}
+                  onChange={(e) => setSenderName(e.target.value)}
+                  placeholder="请输入您的姓名"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                  maxLength={20}
+                />
+              </div>
+
+              {/* 称呼选择（卡片式） */}
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-gray-700 mb-3">
+                  您的称呼
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { value: '儿子', icon: '👨' },
+                    { value: '女儿', icon: '👩' },
+                    { value: '孙子', icon: '👦' },
+                    { value: '孙女', icon: '👧' },
+                    { value: '外孙', icon: '👦' },
+                    { value: '外孙女', icon: '👧' },
+                    { value: '女婿', icon: '🤵' },
+                    { value: '儿媳', icon: '👰' },
+                    { value: '侄子', icon: '👨‍🦱' },
+                    { value: '侄女', icon: '👩‍🦱' },
+                    { value: '其他', icon: '👤' },
+                  ].map((relation) => (
+                    <button
+                      key={relation.value}
+                      type="button"
+                      onClick={() => setSenderRelation(relation.value)}
+                      className={`px-3 py-3 rounded-lg border-2 transition-all text-sm font-medium flex flex-col items-center justify-center gap-1 ${
+                        senderRelation === relation.value
+                          ? 'border-primary-500 bg-primary-50 text-primary-700'
+                          : 'border-gray-200 hover:border-gray-300 text-gray-700 hover:bg-gray-50'
+                      }`}
+                    >
+                      <span className="text-2xl">{relation.icon}</span>
+                      <span>{relation.value}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 播报时间 */}
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  播报时间
+                </label>
+                <input
+                  type="datetime-local"
+                  value={scheduledTime}
+                  onChange={(e) => setScheduledTime(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                />
+                <p className="text-xs text-gray-500 mt-2">
+                  ⏰ 留言将在指定时间播报给老人
+                </p>
+              </div>
+
               {/* 文字输入 */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -224,7 +400,7 @@ export const FamilyMessages: React.FC = () => {
                   value={messageContent}
                   onChange={(e) => setMessageContent(e.target.value)}
                   placeholder="输入您想对老人说的话..."
-                  rows={8}
+                  rows={6}
                   className="w-full px-4 py-3 border border-gray-300 rounded-lg resize-none focus:ring-2 focus:ring-primary-500 focus:border-transparent text-base"
                   maxLength={500}
                 />
@@ -244,11 +420,11 @@ export const FamilyMessages: React.FC = () => {
               </button>
               <button
                 onClick={handleSendMessage}
-                disabled={!messageContent.trim()}
+                disabled={!messageContent.trim() || !senderName.trim() || !senderRelation || !scheduledTime || loading}
                 className="flex-1 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 <Send size={18} />
-                发送
+                {loading ? '发送中...' : '发送'}
               </button>
             </div>
           </div>

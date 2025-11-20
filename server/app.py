@@ -172,6 +172,24 @@ def init_db():
         )
     ''')
 
+    # 家属留言表
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS family_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            family_id TEXT NOT NULL,  -- 家庭组ID
+            content TEXT NOT NULL,  -- 留言内容
+            sender_name TEXT NOT NULL,  -- 发送者姓名
+            sender_relation TEXT NOT NULL,  -- 发送者称呼（儿子、女儿、孙女等）
+            scheduled_time TIMESTAMP NOT NULL,  -- 预约播报时间
+            played INTEGER DEFAULT 0,  -- 是否已播放：0=未播放，1=已播放
+            played_at TIMESTAMP,  -- 实际播报时间
+            liked INTEGER DEFAULT 0,  -- 老人是否点赞：0=未点赞，1=已点赞
+            is_active INTEGER DEFAULT 1,  -- 是否有效
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
     conn.commit()
     conn.close()
 
@@ -280,6 +298,224 @@ def delete_schedule(schedule_id):
         SET is_active = 0, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
     ''', (schedule_id,))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+# ==================== 家属留言 API ====================
+
+@app.route('/api/family/messages', methods=['GET'])
+def get_family_messages():
+    """获取家庭所有留言"""
+    family_id = request.args.get('family_id')
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        SELECT * FROM family_messages
+        WHERE family_id = ? AND is_active = 1
+        ORDER BY created_at DESC
+    ''', (family_id,))
+
+    messages = []
+    for row in cursor.fetchall():
+        msg = dict(row)
+        # 转换布尔值
+        msg['played'] = bool(msg['played'])
+        msg['liked'] = bool(msg['liked'])
+        messages.append(msg)
+
+    conn.close()
+
+    return jsonify({'messages': messages})
+
+@app.route('/api/family/messages', methods=['POST'])
+def create_message():
+    """创建新留言"""
+    data = request.json
+
+    required_fields = ['family_id', 'content', 'sender_name', 'sender_relation', 'scheduled_time']
+    if not all(field in data for field in required_fields):
+        return jsonify({'error': '缺少必需字段'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        INSERT INTO family_messages (
+            family_id, content, sender_name, sender_relation, scheduled_time
+        ) VALUES (?, ?, ?, ?, ?)
+    ''', (
+        data['family_id'],
+        data['content'],
+        data['sender_name'],
+        data['sender_relation'],
+        data['scheduled_time']
+    ))
+
+    message_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True, 'message_id': message_id}), 201
+
+@app.route('/api/family/messages/<int:message_id>', methods=['DELETE'])
+def delete_message(message_id):
+    """删除留言（软删除）"""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE family_messages
+        SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (message_id,))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+# ==================== 老人端留言 API ====================
+
+@app.route('/api/elderly/messages', methods=['GET'])
+def get_elderly_messages():
+    """获取老人端的留言列表（按预约时间排序）"""
+    family_id = request.args.get('family_id')
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        SELECT * FROM family_messages
+        WHERE family_id = ? AND is_active = 1
+        ORDER BY scheduled_time ASC
+    ''', (family_id,))
+
+    messages = []
+    for row in cursor.fetchall():
+        msg = dict(row)
+        msg['played'] = bool(msg['played'])
+        msg['liked'] = bool(msg['liked'])
+        messages.append(msg)
+
+    conn.close()
+
+    return jsonify({'messages': messages})
+
+@app.route('/api/elderly/messages/pending', methods=['GET'])
+def get_pending_messages():
+    """获取待播放的留言（预约时间已到但未播放的）"""
+    family_id = request.args.get('family_id')
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 调试日志
+    current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    print(f"[DEBUG] 当前时间: {current_time}")
+
+    cursor.execute('''
+        SELECT * FROM family_messages
+        WHERE family_id = ?
+          AND is_active = 1
+          AND played = 0
+        ORDER BY scheduled_time ASC
+    ''', (family_id,))
+
+    # 获取所有未播放的消息
+    all_messages = []
+    for row in cursor.fetchall():
+        msg = dict(row)
+        print(f"[DEBUG] 留言 ID: {msg['id']}, 预约时间: {msg['scheduled_time']}")
+        all_messages.append(msg)
+
+    # 在 Python 中进行时间比较（更可靠）
+    now = datetime.now()
+    messages = []
+    for msg in all_messages:
+        try:
+            # 处理各种可能的时间格式
+            scheduled_str = msg['scheduled_time']
+            # 移除 'T'，统一为空格分隔
+            scheduled_str = scheduled_str.replace('T', ' ')
+            # 如果没有秒数，添加 :00
+            if len(scheduled_str) == 16:  # YYYY-MM-DD HH:MM
+                scheduled_str += ':00'
+
+            scheduled_time = datetime.strptime(scheduled_str, '%Y-%m-%d %H:%M:%S')
+
+            print(f"[DEBUG] 解析后时间: {scheduled_time}, 当前时间: {now}, 已到期: {scheduled_time <= now}")
+
+            if scheduled_time <= now:
+                msg['played'] = bool(msg['played'])
+                msg['liked'] = bool(msg['liked'])
+                messages.append(msg)
+        except Exception as e:
+            print(f"[DEBUG] 时间解析错误: {e}, 原始值: {msg['scheduled_time']}")
+            continue
+
+    conn.close()
+
+    print(f"[DEBUG] 找到 {len(messages)} 条待播放留言")
+    return jsonify({'messages': messages})
+
+@app.route('/api/elderly/messages/<int:message_id>/play', methods=['POST'])
+def play_message(message_id):
+    """标记留言为已播放"""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE family_messages
+        SET played = 1,
+            played_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (message_id,))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/elderly/messages/<int:message_id>/like', methods=['POST'])
+def like_message(message_id):
+    """老人点赞留言"""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE family_messages
+        SET liked = 1, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (message_id,))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/elderly/messages/<int:message_id>/unlike', methods=['POST'])
+def unlike_message(message_id):
+    """老人取消点赞"""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE family_messages
+        SET liked = 0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (message_id,))
 
     conn.commit()
     conn.close()
