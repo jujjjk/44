@@ -39,6 +39,16 @@ export interface MediaDetail extends Media {
   statistics: MediaStatistics;
 }
 
+export interface RecentPlay {
+  id: number;
+  title: string;
+  media_type: 'photo' | 'video';
+  thumbnail_path: string | null;
+  played_at: string;
+  likes: number;
+  dislikes: number;
+}
+
 export interface UploadMediaParams {
   file: File;
   family_id: string;
@@ -148,10 +158,32 @@ export async function deleteMedia(mediaId: number): Promise<void> {
 }
 
 /**
+ * 获取最近播放的媒体
+ */
+export async function getRecentPlays(familyId: string, limit: number = 10): Promise<RecentPlay[]> {
+  const response = await fetch(`${API_BASE_URL}/family/media/recent-plays?family_id=${familyId}&limit=${limit}`);
+
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.error || '获取最近播放失败');
+  }
+
+  const data = await response.json();
+  return data.recent_plays;
+}
+
+/**
  * 获取文件URL（用于前端显示）
  */
 export function getMediaUrl(filePath: string): string {
   // 将服务器文件路径转换为可访问的URL
   // 这里需要根据实际的静态文件服务配置调整
   return `http://localhost:8000/uploads/${filePath.split(/[/\\]/).pop()}`;
+}
+
+/**
+ * 获取缩略图URL
+ */
+export function getThumbnailUrl(thumbnailPath: string): string {
+  return `http://localhost:8000/uploads/thumbnails/${thumbnailPath.split(/[/\\]/).pop()}`;
 }

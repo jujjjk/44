@@ -32,6 +32,48 @@ def allowed_file(filename):
     """检查文件扩展名是否允许"""
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
+def generate_video_thumbnail(video_path, filename):
+    """使用ffmpeg生成视频缩略图"""
+    import subprocess
+
+    thumbnail_filename = filename.rsplit('.', 1)[0] + '_thumb.jpg'
+    thumbnail_path = os.path.join(UPLOAD_FOLDER, 'thumbnails', thumbnail_filename)
+
+    try:
+        # 使用ffmpeg截取第1秒的帧作为缩略图
+        cmd = [
+            'ffmpeg', '-i', video_path,
+            '-ss', '00:00:01',
+            '-vframes', '1',
+            '-vf', 'scale=320:-1',
+            '-y', thumbnail_path
+        ]
+        subprocess.run(cmd, capture_output=True, check=True, timeout=30)
+        return thumbnail_path
+    except Exception as e:
+        print(f'生成视频缩略图失败: {e}')
+        return None
+
+def generate_photo_thumbnail(photo_path, filename):
+    """生成图片缩略图"""
+    from PIL import Image
+
+    thumbnail_filename = filename.rsplit('.', 1)[0] + '_thumb.jpg'
+    thumbnail_path = os.path.join(UPLOAD_FOLDER, 'thumbnails', thumbnail_filename)
+
+    try:
+        with Image.open(photo_path) as img:
+            # 转换为RGB（处理PNG等格式）
+            if img.mode in ('RGBA', 'P'):
+                img = img.convert('RGB')
+            # 生成缩略图，保持比例
+            img.thumbnail((320, 320))
+            img.save(thumbnail_path, 'JPEG', quality=85)
+        return thumbnail_path
+    except Exception as e:
+        print(f'生成图片缩略图失败: {e}')
+        return None
+
 def get_db():
     """获取数据库连接"""
     conn = sqlite3.connect(DB_PATH)
@@ -1562,6 +1604,13 @@ def upload_media():
     # 获取文件大小
     file_size = os.path.getsize(file_path)
 
+    # 生成缩略图
+    thumbnail_path = None
+    if media_type == 'video':
+        thumbnail_path = generate_video_thumbnail(file_path, unique_filename)
+    elif media_type == 'photo':
+        thumbnail_path = generate_photo_thumbnail(file_path, unique_filename)
+
     # 插入数据库
     conn = get_db()
     cursor = conn.cursor()
@@ -1569,9 +1618,9 @@ def upload_media():
     cursor.execute('''
         INSERT INTO media (
             family_id, media_type, title, description,
-            file_path, file_size, uploaded_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-    ''', (family_id, media_type, title, description, file_path, file_size, uploaded_by))
+            file_path, file_size, thumbnail_path, uploaded_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ''', (family_id, media_type, title, description, file_path, file_size, thumbnail_path, uploaded_by))
 
     media_id = cursor.lastrowid
 
@@ -1992,6 +2041,7 @@ def get_recent_plays():
             m.id,
             m.title,
             m.media_type,
+            m.thumbnail_path,
             mph.played_at,
             COUNT(CASE WHEN mf.feedback_type = 'like' THEN 1 END) as likes,
             COUNT(CASE WHEN mf.feedback_type = 'dislike' THEN 1 END) as dislikes

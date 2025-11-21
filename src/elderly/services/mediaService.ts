@@ -12,6 +12,7 @@ export interface RecommendedMedia {
   title: string;
   description?: string;
   file_path: string;
+  thumbnail_path?: string;
   tags: string[];
   time_windows: string[];
   moods: string[];
@@ -106,4 +107,11 @@ export async function submitFeedback(mediaId: number, params: FeedbackParams): P
 export function getMediaUrl(filePath: string): string {
   // 将服务器文件路径转换为可访问的URL
   return `http://localhost:8000/uploads/${filePath.split(/[/\\]/).pop()}`;
+}
+
+/**
+ * 获取缩略图URL
+ */
+export function getThumbnailUrl(thumbnailPath: string): string {
+  return `http://localhost:8000/uploads/thumbnails/${thumbnailPath.split(/[/\\]/).pop()}`;
 }

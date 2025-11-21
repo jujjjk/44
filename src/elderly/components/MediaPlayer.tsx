@@ -49,10 +49,30 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         currentMood
       );
       setRecommendedMedia(media);
+      // 如果有媒体，记录第一个的播放
+      if (media.length > 0) {
+        recordPlayStart(media[0].id);
+      }
     } catch (error) {
       console.error('加载推荐媒体失败:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // 记录播放开始（不等待完成）
+  const recordPlayStart = async (mediaId: number) => {
+    try {
+      await mediaService.recordMediaPlay(mediaId, {
+        elderly_id: elderlyId,
+        duration_watched: 0,
+        completed: 0,
+        triggered_by: 'auto',
+        mood_before: currentMood,
+      });
+      console.log('播放记录已创建, mediaId:', mediaId);
+    } catch (error) {
+      console.error('记录播放开始失败:', error);
     }
   };
 
@@ -102,7 +122,10 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     await recordPlay(true);
 
     if (currentIndex < recommendedMedia.length - 1) {
-      setCurrentIndex(currentIndex + 1);
+      const nextIndex = currentIndex + 1;
+      setCurrentIndex(nextIndex);
+      // 记录下一个媒体的播放
+      recordPlayStart(recommendedMedia[nextIndex].id);
     } else {
       // 已经是最后一个，重新加载
       await loadRecommendedMedia();
@@ -259,6 +282,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           mediaList={recommendedMedia.map(m => ({
             id: m.id.toString(),
             url: mediaService.getMediaUrl(m.file_path),
+            thumbnailUrl: m.thumbnail_path ? mediaService.getThumbnailUrl(m.thumbnail_path) : undefined,
             type: m.media_type,
             caption: m.title,
             tags: m.tags || []

@@ -271,10 +271,33 @@ export const MediaLibrary: React.FC = () => {
                       </div>
                     </>
                   ) : (
-                    // 视频使用图标显示
-                    <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-purple-100 to-blue-100">
-                      <Video size={64} className="text-purple-500" />
-                    </div>
+                    // 视频显示缩略图或图标
+                    item.thumbnail_path ? (
+                      <>
+                        <img
+                          src={mediaService.getThumbnailUrl(item.thumbnail_path)}
+                          alt={item.title}
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                            e.currentTarget.nextElementSibling?.classList.remove('hidden');
+                          }}
+                        />
+                        <div className="hidden absolute inset-0 flex items-center justify-center bg-gradient-to-br from-purple-100 to-blue-100">
+                          <Video size={64} className="text-purple-500" />
+                        </div>
+                        {/* 播放图标叠加 */}
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="w-12 h-12 bg-black bg-opacity-50 rounded-full flex items-center justify-center">
+                            <div className="w-0 h-0 border-t-8 border-t-transparent border-l-12 border-l-white border-b-8 border-b-transparent ml-1"></div>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-purple-100 to-blue-100">
+                        <Video size={64} className="text-purple-500" />
+                      </div>
+                    )
                   )}
                   <div className="absolute top-2 right-2 px-2 py-1 bg-black bg-opacity-60 text-white text-xs rounded">
                     {item.media_type === 'photo' ? '照片' : '视频'}

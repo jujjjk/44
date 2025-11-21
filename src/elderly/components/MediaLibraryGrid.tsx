@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 interface MediaItem {
   id: string;
   url: string;
+  thumbnailUrl?: string;
   type: 'photo' | 'video';
   caption: string;
   tags?: string[];
@@ -112,6 +113,12 @@ export const MediaLibraryGrid: React.FC<MediaLibraryGridProps> = ({
               {item.type === 'photo' ? (
                 <img
                   src={item.url}
+                  alt={item.caption}
+                  className="w-full h-full object-cover"
+                />
+              ) : item.thumbnailUrl ? (
+                <img
+                  src={item.thumbnailUrl}
                   alt={item.caption}
                   className="w-full h-full object-cover"
                 />
