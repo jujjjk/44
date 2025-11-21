@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   AlertTriangle,
   AlertCircle,
@@ -7,53 +7,130 @@ import {
   MessageCircle,
   Send,
   CheckCircle,
+  Phone,
 } from 'lucide-react';
+import * as messageService from '../services/messageService';
 
 interface Alert {
   id: string;
   level: 'low' | 'medium' | 'high';
-  type: 'medication' | 'emotion' | 'inactive' | 'emergency';
+  type: 'medication' | 'emotion' | 'inactive' | 'emergency' | 'sos_emergency' | 'contact_family';
   message: string;
   timestamp: string;
   handled: boolean;
 }
 
 /**
- * 家属端告警与远程关怀界面
- * 显示告警时间线，支持发送祝福消息
+ * 家属端通知与远程关怀界面
+ * 显示通知时间线，支持发送祝福消息
  */
 export const AlertsAndCare: React.FC = () => {
   const [showMessageComposer, setShowMessageComposer] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [deliveryTiming, setDeliveryTiming] = useState('asap');
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filterType, setFilterType] = useState<'all' | 'unhandled' | 'high'>('all');
+  const [stats, setStats] = useState<{
+    total: number;
+    unhandled: number;
+    high: number;
+  }>({ total: 0, unhandled: 0, high: 0 });
+  const familyId = 'family_001'; // 实际使用时从用户上下文获取
 
-  // 模拟告警数据
-  const alerts: Alert[] = [
-    {
-      id: '1',
-      level: 'high',
-      type: 'emotion',
-      message: '检测到连续负面情绪，已触发安抚流程',
-      timestamp: '2023-11-13 14:30',
-      handled: false,
-    },
-    {
-      id: '2',
-      level: 'medium',
-      type: 'medication',
-      message: '晚药延迟 15 分钟服用',
-      timestamp: '2023-11-13 20:15',
-      handled: true,
-    },
-    {
-      id: '3',
-      level: 'low',
-      type: 'inactive',
-      message: '下午时段互动较少（仅 1 次对话）',
-      timestamp: '2023-11-13 17:00',
-      handled: true,
-    },
-  ];
+  // 加载消息/告警数据
+  useEffect(() => {
+    loadAlerts();
+    loadStats();
+    // 每10秒轮询一次新消息
+    const interval = setInterval(() => {
+      loadAlerts();
+      loadStats();
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [filterType]);
+
+  const loadStats = async () => {
+    try {
+      const statsData = await messageService.getAlertStats(familyId);
+
+      // 计算各个筛选项的数量
+      // total 应该是所有消息的总数，而不是今天的消息数
+      const totalFromLevels = Object.values(statsData.level_stats || {}).reduce((sum, count) => sum + count, 0);
+      const total = totalFromLevels;
+      const unhandled = statsData.status_stats?.unhandled || 0;
+      const high = statsData.level_stats?.high || 0;
+
+      setStats({ total, unhandled, high });
+    } catch (error) {
+      console.error('加载统计失败:', error);
+    }
+  };
+
+  const loadAlerts = async () => {
+    try {
+      setLoading(true);
+
+      // 根据筛选类型设置API参数
+      const options: any = {};
+      if (filterType === 'unhandled') {
+        options.handled = false;
+      } else if (filterType === 'high') {
+        options.level = 'high';
+      }
+
+      const { alerts: data } = await messageService.getFamilyAlerts(familyId, options);
+
+      // 转换数据格式
+      const convertedAlerts: Alert[] = data.map((alert) => ({
+        id: alert.id.toString(),
+        level: alert.level,
+        type: alert.alert_type,
+        message: alert.message,
+        timestamp: new Date(alert.created_at).toLocaleString('zh-CN', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        handled: alert.handled,
+      }));
+
+      setAlerts(convertedAlerts);
+    } catch (error) {
+      console.error('加载消息失败:', error);
+      // 如果API失败，使用模拟数据
+      setAlerts([
+        {
+          id: '1',
+          level: 'high',
+          type: 'emotion',
+          message: '检测到连续负面情绪，已触发安抚流程',
+          timestamp: '2023-11-13 14:30',
+          handled: false,
+        },
+        {
+          id: '2',
+          level: 'medium',
+          type: 'medication',
+          message: '晚药延迟 15 分钟服用',
+          timestamp: '2023-11-13 20:15',
+          handled: true,
+        },
+        {
+          id: '3',
+          level: 'low',
+          type: 'inactive',
+          message: '下午时段互动较少（仅 1 次对话）',
+          timestamp: '2023-11-13 17:00',
+          handled: true,
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const getLevelConfig = (level: Alert['level']) => {
     switch (level) {
@@ -63,15 +140,15 @@ export const AlertsAndCare: React.FC = () => {
           border: 'border-red-400',
           text: 'text-red-700',
           icon: AlertTriangle,
-          label: '重要',
+          label: '🚨 紧急',
         };
       case 'medium':
         return {
           bg: 'bg-orange-50',
           border: 'border-orange-400',
           text: 'text-orange-700',
-          icon: AlertCircle,
-          label: '中等',
+          icon: Phone,
+          label: '📞 普通',
         };
       case 'low':
         return {
@@ -79,13 +156,37 @@ export const AlertsAndCare: React.FC = () => {
           border: 'border-yellow-400',
           text: 'text-yellow-700',
           icon: Clock,
-          label: '提示',
+          label: '💡 提示',
         };
     }
   };
 
-  const handleMarkAsHandled = (alertId: string) => {
-    console.log('Mark as handled:', alertId);
+  const getTypeIcon = (type: Alert['type']) => {
+    switch (type) {
+      case 'sos_emergency':
+        return AlertTriangle;
+      case 'contact_family':
+        return Phone;
+      case 'emotion':
+        return Heart;
+      case 'medication':
+        return Clock;
+      case 'inactive':
+        return MessageCircle;
+      default:
+        return AlertCircle;
+    }
+  };
+
+  const handleMarkAsHandled = async (alertId: string) => {
+    try {
+      await messageService.handleAlert(Number(alertId));
+      // 重新加载数据和统计
+      await loadAlerts();
+      await loadStats();
+    } catch (error) {
+      console.error('标记为已处理失败:', error);
+    }
   };
 
   const handleSendMessage = () => {
@@ -94,25 +195,58 @@ export const AlertsAndCare: React.FC = () => {
     setMessageText('');
   };
 
+  // 显示加载状态
+  if (loading && alerts.length === 0) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto mb-4"></div>
+          <p className="text-gray-600">正在加载消息...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50">
       {/* 顶部导航 */}
       <div className="bg-white border-b">
         <div className="px-4 py-3">
           <div className="flex items-center justify-between mb-3">
-            <h1 className="text-xl font-bold text-gray-900">告警</h1>
+            <h1 className="text-xl font-bold text-gray-900">通知</h1>
           </div>
 
           {/* 筛选器 */}
           <div className="flex gap-2 overflow-x-auto pb-2 -mb-2 scrollbar-hide">
-            <button className="px-4 py-2 bg-primary-100 text-primary-700 rounded-full text-sm font-medium whitespace-nowrap">
-              全部 ({alerts.length})
+            <button
+              onClick={() => setFilterType('all')}
+              className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
+                filterType === 'all'
+                  ? 'bg-primary-100 text-primary-700'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              全部 ({stats.total})
             </button>
-            <button className="px-4 py-2 bg-gray-100 text-gray-700 rounded-full text-sm font-medium hover:bg-gray-200 whitespace-nowrap">
-              未处理 ({alerts.filter(a => !a.handled).length})
+            <button
+              onClick={() => setFilterType('unhandled')}
+              className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
+                filterType === 'unhandled'
+                  ? 'bg-primary-100 text-primary-700'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              未处理 ({stats.unhandled})
             </button>
-            <button className="px-4 py-2 bg-gray-100 text-gray-700 rounded-full text-sm font-medium hover:bg-gray-200 whitespace-nowrap">
-              重要 ({alerts.filter(a => a.level === 'high').length})
+            <button
+              onClick={() => setFilterType('high')}
+              className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
+                filterType === 'high'
+                  ? 'bg-primary-100 text-primary-700'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              重要 ({stats.high})
             </button>
           </div>
         </div>
@@ -120,7 +254,7 @@ export const AlertsAndCare: React.FC = () => {
 
       {/* 主要内容区 - 手机优化 */}
       <div className="px-4 py-4">
-        {/* 告警列表 */}
+        {/* 通知列表 */}
         <div className="space-y-3">
           {alerts.map((alert) => {
             const config = getLevelConfig(alert.level);
@@ -159,9 +293,6 @@ export const AlertsAndCare: React.FC = () => {
                         >
                           标记已处理
                         </button>
-                        <button className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50 transition-colors">
-                          已联系老人
-                        </button>
                       </div>
                     )}
                   </div>
@@ -175,7 +306,7 @@ export const AlertsAndCare: React.FC = () => {
         {alerts.length === 0 && (
           <div className="text-center py-12">
             <AlertCircle size={48} className="mx-auto text-gray-400 mb-3" />
-            <p className="text-gray-500">暂无告警</p>
+            <p className="text-gray-500">暂无通知</p>
           </div>
         )}
       </div>

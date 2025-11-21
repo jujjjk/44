@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import * as scheduleService from '../services/scheduleService';
 import * as mediaService from '../services/mediaService';
 import * as messageService from '../services/messageService';
+import * as alertService from '../services/alertService';
 
 /**
  * 老人端主页
@@ -247,8 +248,15 @@ export const HomePage: React.FC = () => {
     setTimeout(() => setIsAvatarActive(false), 3000);
   };
 
-  const handleFamilyClick = () => {
+  const handleFamilyClick = async () => {
     setToastMessage({ type: 'calling', message: '正在呼叫家人...' });
+    // 推送普通消息到家属端
+    try {
+      await alertService.sendContactFamilyAlert(familyId);
+      console.log('已通知家人');
+    } catch (error) {
+      console.error('通知家人失败:', error);
+    }
   };
 
   const handleEmergencyClick = () => {
@@ -520,13 +528,27 @@ export const HomePage: React.FC = () => {
       {/* 叠加层 - 紧急求助 */}
       {activeOverlay === 'emergency' && (
         <EmergencySheet
-          onContactFamily={() => {
+          onContactFamily={async () => {
             setActiveOverlay('none');
             setToastMessage({ type: 'calling', message: '正在呼叫家人...' });
+            // 推送SOS紧急消息到家属端
+            try {
+              await alertService.sendSOSAlert(familyId);
+              console.log('已发送SOS紧急通知给家人');
+            } catch (error) {
+              console.error('发送SOS紧急通知失败:', error);
+            }
           }}
-          onContactEmergency={() => {
+          onContactEmergency={async () => {
             setActiveOverlay('none');
-            setToastMessage({ type: 'calling', message: '正在拨打 120...' });
+            setToastMessage({ type: 'info', message: '暂未对接应急中心，已通知家人' });
+            // 也推送SOS紧急消息到家属端
+            try {
+              await alertService.sendSOSAlert(familyId);
+              console.log('已发送SOS紧急通知给家人');
+            } catch (error) {
+              console.error('发送SOS紧急通知失败:', error);
+            }
           }}
           onClose={() => setActiveOverlay('none')}
         />

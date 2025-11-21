@@ -190,6 +190,48 @@ def init_db():
         )
     ''')
 
+    # 家属端消息/告警表（优化版）
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS family_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            family_id TEXT NOT NULL,  -- 家庭组ID
+            elderly_id INTEGER,  -- 老人用户ID（可选，用于关联具体老人）
+            alert_type TEXT NOT NULL,  -- 消息类型：sos_emergency, contact_family, medication, emotion, inactive, emergency
+            level TEXT NOT NULL,  -- 级别：low, medium, high
+            title TEXT,  -- 消息标题（简短概要）
+            message TEXT NOT NULL,  -- 消息详细内容
+            metadata TEXT,  -- 额外元数据，JSON格式，如 {"location": "客厅", "device": "平板"}
+            source TEXT DEFAULT 'elderly',  -- 消息来源：elderly(老人端), system(系统自动), family(家属端)
+            handled INTEGER DEFAULT 0,  -- 是否已处理：0=未处理，1=已处理
+            handled_at TIMESTAMP,  -- 处理时间
+            handled_by INTEGER,  -- 处理人用户ID
+            reply_message TEXT,  -- 家属回复内容
+            read INTEGER DEFAULT 0,  -- 是否已读：0=未读，1=已读
+            read_at TIMESTAMP,  -- 阅读时间
+            is_active INTEGER DEFAULT 1,  -- 是否有效
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (elderly_id) REFERENCES users(id),
+            FOREIGN KEY (handled_by) REFERENCES users(id)
+        )
+    ''')
+
+    # 创建索引以提高查询性能
+    cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_family_alerts_family_id
+        ON family_alerts(family_id)
+    ''')
+
+    cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_family_alerts_created_at
+        ON family_alerts(created_at DESC)
+    ''')
+
+    cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_family_alerts_handled
+        ON family_alerts(handled, created_at DESC)
+    ''')
+
     conn.commit()
     conn.close()
 
@@ -303,6 +345,303 @@ def delete_schedule(schedule_id):
     conn.close()
 
     return jsonify({'success': True})
+
+# ==================== 家属端消息/告警 API ====================
+
+@app.route('/api/family/alerts', methods=['GET'])
+def get_family_alerts():
+    """获取家庭所有消息/告警"""
+    family_id = request.args.get('family_id')
+    status = request.args.get('status')  # all, unhandled, handled
+    handled = request.args.get('handled')  # true/false 布尔值
+    read = request.args.get('read')  # true/false 布尔值
+    alert_type = request.args.get('alert_type')  # 消息类型
+    elderly_id = request.args.get('elderly_id', type=int)  # 老人ID
+    level = request.args.get('level')  # low, medium, high
+    limit = request.args.get('limit', 100, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 构建查询条件
+    conditions = ['a.family_id = ?', 'a.is_active = 1']
+    params = [family_id]
+
+    # 支持status参数（兼容旧版）
+    if status == 'unhandled':
+        conditions.append('a.handled = 0')
+    elif status == 'handled':
+        conditions.append('a.handled = 1')
+
+    # 支持handled参数（布尔值）
+    if handled is not None:
+        if handled.lower() == 'true':
+            conditions.append('a.handled = 1')
+        elif handled.lower() == 'false':
+            conditions.append('a.handled = 0')
+
+    # 支持read参数（布尔值）
+    if read is not None:
+        if read.lower() == 'true':
+            conditions.append('a.read = 1')
+        elif read.lower() == 'false':
+            conditions.append('a.read = 0')
+
+    # 支持alert_type参数
+    if alert_type:
+        conditions.append('a.alert_type = ?')
+        params.append(alert_type)
+
+    # 支持elderly_id参数
+    if elderly_id:
+        conditions.append('a.elderly_id = ?')
+        params.append(elderly_id)
+
+    if level:
+        conditions.append('a.level = ?')
+        params.append(level)
+
+    where_clause = ' AND '.join(conditions)
+
+    # 查询总数
+    cursor.execute(f'''
+        SELECT COUNT(*) as total FROM family_alerts a
+        WHERE {where_clause}
+    ''', params)
+
+    total = cursor.fetchone()['total']
+
+    # 查询数据（包含老人信息）
+    cursor.execute(f'''
+        SELECT
+            a.*,
+            u.name as elderly_name,
+            h.name as handler_name
+        FROM family_alerts a
+        LEFT JOIN users u ON a.elderly_id = u.id
+        LEFT JOIN users h ON a.handled_by = h.id
+        WHERE {where_clause}
+        ORDER BY a.created_at DESC
+        LIMIT ? OFFSET ?
+    ''', params + [limit, offset])
+
+    alerts = []
+    for row in cursor.fetchall():
+        alert = dict(row)
+        # 转换布尔值
+        alert['handled'] = bool(alert['handled'])
+        alert['read'] = bool(alert['read'])
+        # 解析元数据JSON
+        if alert['metadata']:
+            try:
+                alert['metadata'] = json.loads(alert['metadata'])
+            except:
+                alert['metadata'] = {}
+        alerts.append(alert)
+
+    conn.close()
+
+    return jsonify({
+        'alerts': alerts,
+        'total': total,
+        'limit': limit,
+        'offset': offset
+    })
+
+@app.route('/api/family/alerts', methods=['POST'])
+def create_alert():
+    """创建新消息/告警（由老人端或系统触发）"""
+    data = request.json
+
+    required_fields = ['family_id', 'alert_type', 'level', 'message']
+    if not all(field in data for field in required_fields):
+        return jsonify({'error': '缺少必需字段'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 处理元数据
+    metadata = data.get('metadata', {})
+    metadata_json = json.dumps(metadata) if metadata else None
+
+    cursor.execute('''
+        INSERT INTO family_alerts (
+            family_id, elderly_id, alert_type, level, title, message,
+            metadata, source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ''', (
+        data['family_id'],
+        data.get('elderly_id'),
+        data['alert_type'],
+        data['level'],
+        data.get('title'),
+        data['message'],
+        metadata_json,
+        data.get('source', 'elderly')
+    ))
+
+    alert_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True, 'alert_id': alert_id}), 201
+
+@app.route('/api/family/alerts/<int:alert_id>/handle', methods=['POST'])
+def handle_alert(alert_id):
+    """标记消息/告警为已处理"""
+    data = request.json or {}
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE family_alerts
+        SET handled = 1,
+            handled_at = CURRENT_TIMESTAMP,
+            handled_by = ?,
+            reply_message = ?,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (
+        data.get('handled_by'),
+        data.get('reply_message'),
+        alert_id
+    ))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/family/alerts/<int:alert_id>/read', methods=['POST'])
+def mark_alert_read(alert_id):
+    """标记消息为已读"""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE family_alerts
+        SET read = 1,
+            read_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (alert_id,))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/family/alerts/<int:alert_id>/reply', methods=['POST'])
+def reply_alert(alert_id):
+    """家属回复消息"""
+    data = request.json
+
+    if not data or 'reply_message' not in data:
+        return jsonify({'error': '缺少reply_message字段'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE family_alerts
+        SET reply_message = ?,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (data['reply_message'], alert_id))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/family/alerts/<int:alert_id>', methods=['DELETE'])
+def delete_alert(alert_id):
+    """删除消息/告警（软删除）"""
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        UPDATE family_alerts
+        SET is_active = 0,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    ''', (alert_id,))
+
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True})
+
+@app.route('/api/family/alerts/stats', methods=['GET'])
+def get_alerts_stats():
+    """获取消息统计数据"""
+    family_id = request.args.get('family_id')
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 统计各级别消息数量
+    cursor.execute('''
+        SELECT
+            level,
+            COUNT(*) as count
+        FROM family_alerts
+        WHERE family_id = ? AND is_active = 1
+        GROUP BY level
+    ''', (family_id,))
+
+    level_stats = {row['level']: row['count'] for row in cursor.fetchall()}
+
+    # 统计各类型消息数量
+    cursor.execute('''
+        SELECT
+            alert_type,
+            COUNT(*) as count
+        FROM family_alerts
+        WHERE family_id = ? AND is_active = 1
+        GROUP BY alert_type
+    ''', (family_id,))
+
+    type_stats = {row['alert_type']: row['count'] for row in cursor.fetchall()}
+
+    # 统计已处理/未处理
+    cursor.execute('''
+        SELECT
+            COUNT(CASE WHEN handled = 0 THEN 1 END) as unhandled,
+            COUNT(CASE WHEN handled = 1 THEN 1 END) as handled,
+            COUNT(CASE WHEN read = 0 THEN 1 END) as unread
+        FROM family_alerts
+        WHERE family_id = ? AND is_active = 1
+    ''', (family_id,))
+
+    status_stats = dict(cursor.fetchone())
+
+    # 今日新增消息数
+    cursor.execute('''
+        SELECT COUNT(*) as today_count
+        FROM family_alerts
+        WHERE family_id = ? AND is_active = 1
+        AND DATE(created_at) = DATE('now')
+    ''', (family_id,))
+
+    today_count = cursor.fetchone()['today_count']
+
+    conn.close()
+
+    return jsonify({
+        'level_stats': level_stats,
+        'type_stats': type_stats,
+        'status_stats': status_stats,
+        'today_count': today_count
+    })
 
 # ==================== 家属留言 API ====================
 
@@ -521,6 +860,81 @@ def unlike_message(message_id):
     conn.close()
 
     return jsonify({'success': True})
+
+# ==================== 老人端消息/告警 API ====================
+
+@app.route('/api/elderly/alerts', methods=['POST'])
+def create_elderly_alert():
+    """老人端创建消息（如SOS、联系家人）"""
+    data = request.json
+
+    required_fields = ['family_id', 'alert_type', 'level', 'message']
+    if not all(field in data for field in required_fields):
+        return jsonify({'error': '缺少必需字段'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 处理元数据
+    metadata = data.get('metadata', {})
+    metadata_json = json.dumps(metadata) if metadata else None
+
+    cursor.execute('''
+        INSERT INTO family_alerts (
+            family_id, elderly_id, alert_type, level, title, message,
+            metadata, source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'elderly')
+    ''', (
+        data['family_id'],
+        data.get('elderly_id'),
+        data['alert_type'],
+        data['level'],
+        data.get('title'),
+        data['message'],
+        metadata_json
+    ))
+
+    alert_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True, 'alert_id': alert_id}), 201
+
+@app.route('/api/elderly/alerts/replies', methods=['GET'])
+def get_elderly_alert_replies():
+    """获取家属对老人消息的回复"""
+    family_id = request.args.get('family_id')
+    elderly_id = request.args.get('elderly_id')
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    conditions = ['family_id = ?', 'is_active = 1', 'reply_message IS NOT NULL']
+    params = [family_id]
+
+    if elderly_id:
+        conditions.append('elderly_id = ?')
+        params.append(elderly_id)
+
+    where_clause = ' AND '.join(conditions)
+
+    cursor.execute(f'''
+        SELECT
+            id, alert_type, level, message, reply_message,
+            handled_at, created_at
+        FROM family_alerts
+        WHERE {where_clause}
+        ORDER BY handled_at DESC
+        LIMIT 10
+    ''', params)
+
+    replies = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+
+    return jsonify({'replies': replies})
 
 # ==================== 老人端 API ====================
 

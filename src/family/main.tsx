@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom/client';
 import { Dashboard } from './pages/Dashboard';
 import { MediaLibrary } from './pages/MediaLibrary';
@@ -7,6 +7,8 @@ import { AlertsAndCare } from './pages/AlertsAndCare';
 import { InteractionHistory } from './pages/InteractionHistory';
 import { FamilyMessages } from './pages/FamilyMessages';
 import { ElderProfile } from './components/ElderProfile';
+import { EmergencyAlert } from './components/EmergencyAlert';
+import * as messageService from './services/messageService';
 import {
   LayoutDashboard,
   MessageSquare,
@@ -26,6 +28,14 @@ type Page = 'dashboard' | 'messages' | 'care' | 'alerts' | 'interaction' | 'medi
 function FamilyApp() {
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [showElderProfile, setShowElderProfile] = useState(false);
+  const [unhandledCount, setUnhandledCount] = useState(0);
+  const [emergencyAlert, setEmergencyAlert] = useState<{
+    id: number;
+    message: string;
+    timestamp: string;
+  } | null>(null);
+  const [shownEmergencyIds, setShownEmergencyIds] = useState<Set<number>>(new Set());
+  const familyId = 'family_001'; // 实际使用时从用户上下文获取
 
   // 老人信息数据
   const [elderInfo, setElderInfo] = useState({
@@ -42,6 +52,60 @@ function FamilyApp() {
     },
   });
 
+  // 加载未处理通知数量
+  const loadUnhandledCount = async () => {
+    try {
+      const stats = await messageService.getAlertStats(familyId);
+      setUnhandledCount(stats.status_stats?.unhandled || 0);
+    } catch (error) {
+      console.error('加载未处理通知数量失败:', error);
+    }
+  };
+
+  // 检查是否有新的SOS紧急通知
+  const checkEmergencyAlerts = async () => {
+    try {
+      const { alerts } = await messageService.getFamilyAlerts(familyId, {
+        alert_type: 'sos_emergency',
+        handled: false,
+        limit: 1,
+      });
+
+      if (alerts.length > 0) {
+        const latestAlert = alerts[0];
+        // 只显示未展示过的紧急通知
+        if (!shownEmergencyIds.has(latestAlert.id)) {
+          setEmergencyAlert({
+            id: latestAlert.id,
+            message: latestAlert.message,
+            timestamp: new Date(latestAlert.created_at).toLocaleString('zh-CN', {
+              month: '2-digit',
+              day: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          });
+          // 记录已显示的通知ID
+          setShownEmergencyIds(prev => new Set(prev).add(latestAlert.id));
+        }
+      }
+    } catch (error) {
+      console.error('检查紧急通知失败:', error);
+    }
+  };
+
+  // 定时检查未处理通知和紧急通知
+  useEffect(() => {
+    loadUnhandledCount();
+    checkEmergencyAlerts();
+    // 每5秒检查一次
+    const interval = setInterval(() => {
+      loadUnhandledCount();
+      checkEmergencyAlerts();
+    }, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
   // 保存老人信息
   const handleSaveElderInfo = (updatedInfo: typeof elderInfo) => {
     setElderInfo(updatedInfo);
@@ -54,7 +118,7 @@ function FamilyApp() {
     { id: 'messages' as const, label: '家属留言', shortLabel: '留言', icon: MessageSquare },
     { id: 'media' as const, label: '媒体库', shortLabel: '媒体', icon: Image },
     { id: 'care' as const, label: '护理计划', shortLabel: '护理', icon: HeartPulse },
-    { id: 'alerts' as const, label: '告警', shortLabel: '告警', icon: Bell },
+    { id: 'alerts' as const, label: '通知', shortLabel: '通知', icon: Bell },
     { id: 'interaction' as const, label: '交互记录', shortLabel: '交互', icon: MessageCircle },
   ];
 
@@ -108,6 +172,7 @@ function FamilyApp() {
         {navigation.map((item) => {
           const Icon = item.icon;
           const isActive = currentPage === item.id;
+          const showBadge = item.id === 'alerts' && unhandledCount > 0;
           return (
             <button
               key={item.id}
@@ -117,11 +182,16 @@ function FamilyApp() {
                 ${isActive ? 'text-primary-600' : 'text-gray-500'}
               `}
             >
-              <Icon
-                size={24}
-                strokeWidth={isActive ? 2.5 : 2}
-                className="mb-1"
-              />
+              <div className="relative">
+                <Icon
+                  size={24}
+                  strokeWidth={isActive ? 2.5 : 2}
+                  className="mb-1"
+                />
+                {showBadge && (
+                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-red-500 rounded-full animate-pulse" />
+                )}
+              </div>
               <span className={`text-xs ${isActive ? 'font-semibold' : 'font-normal'}`}>
                 {item.shortLabel}
               </span>
@@ -136,6 +206,24 @@ function FamilyApp() {
           elderInfo={elderInfo}
           onClose={() => setShowElderProfile(false)}
           onSave={handleSaveElderInfo}
+        />
+      )}
+
+      {/* 紧急通知弹窗 */}
+      {emergencyAlert && (
+        <EmergencyAlert
+          message={emergencyAlert.message}
+          timestamp={emergencyAlert.timestamp}
+          onHandle={async () => {
+            // 标记为已处理
+            await messageService.handleAlert(emergencyAlert.id);
+            // 关闭弹窗
+            setEmergencyAlert(null);
+            // 跳转到通知页面
+            setCurrentPage('alerts');
+            // 刷新未处理数量
+            loadUnhandledCount();
+          }}
         />
       )}
     </div>

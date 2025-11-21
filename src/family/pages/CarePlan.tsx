@@ -585,7 +585,7 @@ export const CarePlan: React.FC = () => {
               <p className="font-medium mb-1">护理计划提示</p>
               <ul className="list-disc list-inside space-y-1 text-blue-700">
                 <li>护理计划会在设定时间提醒老人执行</li>
-                <li>用药计划超时未确认将自动通知家属</li>
+                <li>用药计划超时未确认将自动发送通知给家属</li>
                 <li>如需调整护理方案请咨询专业医护人员</li>
               </ul>
             </div>

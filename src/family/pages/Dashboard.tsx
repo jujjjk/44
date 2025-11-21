@@ -126,7 +126,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </div>
         </div>
 
-        {/* 告警区（如果有） */}
+        {/* 通知区（如果有） */}
         {alerts.length > 0 && (
           <div className="mb-4">
             <div className="bg-yellow-50 border-l-4 border-yellow-400 p-3 rounded-lg">
@@ -174,7 +174,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             onClick={() => onNavigate?.('care')}
           />
           <MetricCard
-            title="告警"
+            title="通知"
             value="1"
             subtitle="轻度 1 条"
             icon={AlertTriangle}

@@ -190,7 +190,7 @@ export const MedicationPlan: React.FC = () => {
               <p className="font-medium mb-1">用药安全提示</p>
               <ul className="list-disc list-inside space-y-1 text-blue-700">
                 <li>请确保用药时间不冲突</li>
-                <li>超过宽限期未确认服药将自动通知您</li>
+                <li>超过宽限期未确认服药将自动发送通知给您</li>
                 <li>本系统不提供医疗建议，如需调整用药请咨询医生</li>
               </ul>
             </div>
@@ -308,7 +308,7 @@ export const MedicationPlan: React.FC = () => {
                   <option value="120">120 分钟</option>
                 </select>
                 <p className="mt-1 text-xs text-gray-500">
-                  超过宽限期未确认服药将发送告警
+                  超过宽限期未确认服药将发送通知
                 </p>
               </div>
 
