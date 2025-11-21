@@ -499,6 +499,8 @@ export const HomePage: React.FC = () => {
       {/* 叠加层 - 心情选择 */}
       {activeOverlay === 'mood' && (
         <MoodBoard
+          familyId={familyId}
+          elderlyId={elderlyId}
           onMoodSelect={(mood) => {
             console.log('Selected mood:', mood);
             // 根据心情触发不同的回忆内容

@@ -1,46 +1,99 @@
-import React from 'react';
-import { Smile, Meh, Frown, Zap } from 'lucide-react';
+import React, { useState } from 'react';
+import { Smile, Meh, Frown, Zap, Angry, Battery } from 'lucide-react';
+import * as moodService from '../services/moodService';
 
 interface MoodBoardProps {
-  onMoodSelect?: (mood: 'happy' | 'calm' | 'sad' | 'anxious') => void;
+  familyId?: string;
+  elderlyId?: number;
+  onMoodSelect?: (mood: moodService.MoodType) => void;
   onClose?: () => void;
 }
 
 /**
- * 心情选择组件 - 四象限设计
+ * 心情选择组件 - 六宫格设计
  * 用于情绪记录和触发回忆疗法
  */
-export const MoodBoard: React.FC<MoodBoardProps> = ({ onMoodSelect, onClose }) => {
-  const moods = [
+export const MoodBoard: React.FC<MoodBoardProps> = ({
+  familyId = 'family_001',
+  elderlyId,
+  onMoodSelect,
+  onClose
+}) => {
+  const [isSaving, setIsSaving] = useState(false);
+
+  const moods: Array<{
+    id: moodService.MoodType;
+    icon: typeof Smile;
+    label: string;
+    color: string;
+    emoji: string;
+  }> = [
     {
-      id: 'happy' as const,
+      id: 'happy',
       icon: Smile,
       label: '开心',
       color: 'bg-green-400 hover:bg-green-500',
       emoji: '😊',
     },
     {
-      id: 'calm' as const,
+      id: 'calm',
       icon: Meh,
       label: '平静',
       color: 'bg-blue-400 hover:bg-blue-500',
       emoji: '😌',
     },
     {
-      id: 'sad' as const,
+      id: 'sad',
       icon: Frown,
       label: '有点难过',
       color: 'bg-yellow-400 hover:bg-yellow-500',
       emoji: '😔',
     },
     {
-      id: 'anxious' as const,
+      id: 'anxious',
       icon: Zap,
       label: '焦虑',
       color: 'bg-orange-400 hover:bg-orange-500',
       emoji: '😰',
     },
+    {
+      id: 'angry',
+      icon: Angry,
+      label: '生气',
+      color: 'bg-red-400 hover:bg-red-500',
+      emoji: '😠',
+    },
+    {
+      id: 'tired',
+      icon: Battery,
+      label: '疲惫',
+      color: 'bg-violet-400 hover:bg-violet-500',
+      emoji: '😫',
+    },
   ];
+
+  const handleMoodSelect = async (moodId: moodService.MoodType) => {
+    setIsSaving(true);
+    try {
+      // 保存情绪记录到数据库
+      await moodService.createMoodRecord(familyId, moodId, {
+        elderlyId,
+        source: 'manual',
+      });
+      console.log('情绪记录已保存:', moodId);
+
+      // 调用回调
+      onMoodSelect?.(moodId);
+      onClose?.();
+    } catch (error) {
+      console.error('保存情绪记录失败:', error);
+      // 即使保存失败，也调用回调
+      onMoodSelect?.(moodId);
+      onClose?.();
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 animate-fade-in p-6">
@@ -49,31 +102,30 @@ export const MoodBoard: React.FC<MoodBoardProps> = ({ onMoodSelect, onClose }) =
           您现在感觉怎么样？
         </h2>
 
-        {/* 四宫格心情选择 */}
-        <div className="grid grid-cols-2 gap-6">
+        {/* 六宫格心情选择 */}
+        <div className="grid grid-cols-2 gap-4">
           {moods.map((mood) => (
             <button
               key={mood.id}
-              onClick={() => {
-                onMoodSelect?.(mood.id);
-                onClose?.();
-              }}
+              onClick={() => handleMoodSelect(mood.id)}
+              disabled={isSaving}
               className={`
                 ${mood.color}
                 text-white
                 rounded-3xl
-                p-8
+                p-6
                 flex flex-col items-center justify-center
-                gap-4
-                min-h-[200px]
+                gap-3
+                min-h-[150px]
                 transition-all
                 active:scale-95
                 shadow-lg
                 hover:shadow-xl
+                ${isSaving ? 'opacity-50 cursor-not-allowed' : ''}
               `}
             >
-              <span className="text-7xl">{mood.emoji}</span>
-              <span className="text-elderly-lg font-bold">{mood.label}</span>
+              <span className="text-5xl">{mood.emoji}</span>
+              <span className="text-elderly-base font-bold">{mood.label}</span>
             </button>
           ))}
         </div>
@@ -82,6 +134,7 @@ export const MoodBoard: React.FC<MoodBoardProps> = ({ onMoodSelect, onClose }) =
         {onClose && (
           <button
             onClick={onClose}
+            disabled={isSaving}
             className="w-full btn-elderly bg-gray-300 hover:bg-gray-400 text-gray-800"
           >
             暂时不说

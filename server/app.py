@@ -216,6 +216,41 @@ def init_db():
         )
     ''')
 
+    # 情绪记录表
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS mood_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            family_id TEXT NOT NULL,  -- 家庭组ID
+            elderly_id INTEGER,  -- 老人用户ID
+            mood_type TEXT NOT NULL,  -- 情绪类型：happy(开心), calm(平静), sad(难过), anxious(焦虑), angry(生气), tired(疲惫)
+            mood_score INTEGER DEFAULT 5,  -- 情绪分数 1-10，数字越大越积极
+            note TEXT,  -- 备注说明
+            source TEXT DEFAULT 'manual',  -- 来源：manual(手动记录), ai_detect(AI检测), voice(语音分析)
+            trigger_event TEXT,  -- 触发事件，如 '看了家人照片', '完成了散步'
+            location TEXT,  -- 记录地点
+            weather TEXT,  -- 天气情况
+            recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,  -- 记录时间
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (elderly_id) REFERENCES users(id)
+        )
+    ''')
+
+    # 情绪记录索引
+    cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_mood_records_family_id
+        ON mood_records(family_id)
+    ''')
+
+    cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_mood_records_elderly_id
+        ON mood_records(elderly_id)
+    ''')
+
+    cursor.execute('''
+        CREATE INDEX IF NOT EXISTS idx_mood_records_recorded_at
+        ON mood_records(recorded_at DESC)
+    ''')
+
     # 创建索引以提高查询性能
     cursor.execute('''
         CREATE INDEX IF NOT EXISTS idx_family_alerts_family_id
@@ -935,6 +970,387 @@ def get_elderly_alert_replies():
     conn.close()
 
     return jsonify({'replies': replies})
+
+# ==================== 情绪记录 API ====================
+
+@app.route('/api/elderly/moods', methods=['POST'])
+def create_mood_record():
+    """老人端创建情绪记录"""
+    data = request.json
+
+    required_fields = ['family_id', 'mood_type']
+    if not all(field in data for field in required_fields):
+        return jsonify({'error': '缺少必需字段'}), 400
+
+    # 验证情绪类型
+    valid_moods = ['happy', 'calm', 'sad', 'anxious', 'angry', 'tired']
+    if data['mood_type'] not in valid_moods:
+        return jsonify({'error': '无效的情绪类型'}), 400
+
+    # 验证情绪分数范围
+    mood_score = data.get('mood_score', 5)
+    if not (1 <= mood_score <= 10):
+        return jsonify({'error': '情绪分数必须在1-10之间'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        INSERT INTO mood_records (
+            family_id, elderly_id, mood_type, mood_score, note,
+            source, trigger_event, location, weather, recorded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ''', (
+        data['family_id'],
+        data.get('elderly_id'),
+        data['mood_type'],
+        mood_score,
+        data.get('note', ''),
+        data.get('source', 'manual'),
+        data.get('trigger_event', ''),
+        data.get('location', ''),
+        data.get('weather', ''),
+        data.get('recorded_at', datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+    ))
+
+    record_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+
+    return jsonify({'success': True, 'record_id': record_id}), 201
+
+@app.route('/api/elderly/moods', methods=['GET'])
+def get_elderly_moods():
+    """获取老人的情绪记录列表"""
+    family_id = request.args.get('family_id')
+    elderly_id = request.args.get('elderly_id')
+    limit = request.args.get('limit', 50, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    conditions = ['family_id = ?']
+    params = [family_id]
+
+    if elderly_id:
+        conditions.append('elderly_id = ?')
+        params.append(elderly_id)
+
+    where_clause = ' AND '.join(conditions)
+
+    # 查询总数
+    cursor.execute(f'''
+        SELECT COUNT(*) as total FROM mood_records
+        WHERE {where_clause}
+    ''', params)
+
+    total = cursor.fetchone()['total']
+
+    # 查询数据
+    cursor.execute(f'''
+        SELECT * FROM mood_records
+        WHERE {where_clause}
+        ORDER BY recorded_at DESC
+        LIMIT ? OFFSET ?
+    ''', params + [limit, offset])
+
+    records = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+
+    return jsonify({
+        'records': records,
+        'total': total,
+        'limit': limit,
+        'offset': offset
+    })
+
+@app.route('/api/elderly/moods/today', methods=['GET'])
+def get_today_moods():
+    """获取老人今日的情绪记录"""
+    family_id = request.args.get('family_id')
+    elderly_id = request.args.get('elderly_id')
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    today = datetime.now().strftime('%Y-%m-%d')
+
+    conditions = ['family_id = ?', 'DATE(recorded_at) = DATE(?)']
+    params = [family_id, today]
+
+    if elderly_id:
+        conditions.append('elderly_id = ?')
+        params.append(elderly_id)
+
+    where_clause = ' AND '.join(conditions)
+
+    cursor.execute(f'''
+        SELECT * FROM mood_records
+        WHERE {where_clause}
+        ORDER BY recorded_at DESC
+    ''', params)
+
+    records = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+
+    return jsonify({'records': records})
+
+@app.route('/api/elderly/moods/latest', methods=['GET'])
+def get_latest_mood():
+    """获取老人最新的情绪记录"""
+    family_id = request.args.get('family_id')
+    elderly_id = request.args.get('elderly_id')
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    conditions = ['family_id = ?']
+    params = [family_id]
+
+    if elderly_id:
+        conditions.append('elderly_id = ?')
+        params.append(elderly_id)
+
+    where_clause = ' AND '.join(conditions)
+
+    cursor.execute(f'''
+        SELECT * FROM mood_records
+        WHERE {where_clause}
+        ORDER BY recorded_at DESC
+        LIMIT 1
+    ''', params)
+
+    row = cursor.fetchone()
+    conn.close()
+
+    if row:
+        return jsonify({'record': dict(row)})
+    else:
+        return jsonify({'record': None})
+
+# ==================== 家属端情绪记录 API ====================
+
+@app.route('/api/family/moods', methods=['GET'])
+def get_family_moods():
+    """家属端获取老人的情绪记录"""
+    family_id = request.args.get('family_id')
+    elderly_id = request.args.get('elderly_id')
+    mood_type = request.args.get('mood_type')
+    start_date = request.args.get('start_date')
+    end_date = request.args.get('end_date')
+    limit = request.args.get('limit', 100, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    conditions = ['m.family_id = ?']
+    params = [family_id]
+
+    if elderly_id:
+        conditions.append('m.elderly_id = ?')
+        params.append(elderly_id)
+
+    if mood_type:
+        conditions.append('m.mood_type = ?')
+        params.append(mood_type)
+
+    if start_date:
+        conditions.append('DATE(m.recorded_at) >= DATE(?)')
+        params.append(start_date)
+
+    if end_date:
+        conditions.append('DATE(m.recorded_at) <= DATE(?)')
+        params.append(end_date)
+
+    where_clause = ' AND '.join(conditions)
+
+    # 查询总数
+    cursor.execute(f'''
+        SELECT COUNT(*) as total FROM mood_records m
+        WHERE {where_clause}
+    ''', params)
+
+    total = cursor.fetchone()['total']
+
+    # 查询数据（包含老人信息）
+    cursor.execute(f'''
+        SELECT
+            m.*,
+            u.name as elderly_name
+        FROM mood_records m
+        LEFT JOIN users u ON m.elderly_id = u.id
+        WHERE {where_clause}
+        ORDER BY m.recorded_at DESC
+        LIMIT ? OFFSET ?
+    ''', params + [limit, offset])
+
+    records = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+
+    return jsonify({
+        'records': records,
+        'total': total,
+        'limit': limit,
+        'offset': offset
+    })
+
+@app.route('/api/family/moods/stats', methods=['GET'])
+def get_mood_stats():
+    """获取情绪统计数据"""
+    family_id = request.args.get('family_id')
+    elderly_id = request.args.get('elderly_id')
+    days = request.args.get('days', 7, type=int)  # 统计最近N天
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    conditions = ['family_id = ?']
+    params = [family_id]
+
+    if elderly_id:
+        conditions.append('elderly_id = ?')
+        params.append(elderly_id)
+
+    # 添加时间范围条件
+    conditions.append(f"DATE(recorded_at) >= DATE('now', '-{days} days')")
+
+    where_clause = ' AND '.join(conditions)
+
+    # 按情绪类型统计
+    cursor.execute(f'''
+        SELECT
+            mood_type,
+            COUNT(*) as count,
+            AVG(mood_score) as avg_score
+        FROM mood_records
+        WHERE {where_clause}
+        GROUP BY mood_type
+        ORDER BY count DESC
+    ''', params)
+
+    mood_type_stats = []
+    for row in cursor.fetchall():
+        stat = dict(row)
+        stat['avg_score'] = round(stat['avg_score'], 1) if stat['avg_score'] else 0
+        mood_type_stats.append(stat)
+
+    # 按日期统计平均分数
+    cursor.execute(f'''
+        SELECT
+            DATE(recorded_at) as date,
+            AVG(mood_score) as avg_score,
+            COUNT(*) as count
+        FROM mood_records
+        WHERE {where_clause}
+        GROUP BY DATE(recorded_at)
+        ORDER BY date DESC
+    ''', params)
+
+    daily_stats = []
+    for row in cursor.fetchall():
+        stat = dict(row)
+        stat['avg_score'] = round(stat['avg_score'], 1) if stat['avg_score'] else 0
+        daily_stats.append(stat)
+
+    # 计算整体统计
+    cursor.execute(f'''
+        SELECT
+            COUNT(*) as total_records,
+            AVG(mood_score) as avg_score,
+            MAX(mood_score) as max_score,
+            MIN(mood_score) as min_score
+        FROM mood_records
+        WHERE {where_clause}
+    ''', params)
+
+    overall = dict(cursor.fetchone())
+    overall['avg_score'] = round(overall['avg_score'], 1) if overall['avg_score'] else 0
+
+    # 今日记录数
+    cursor.execute(f'''
+        SELECT COUNT(*) as today_count
+        FROM mood_records
+        WHERE {where_clause.replace(f"DATE(recorded_at) >= DATE('now', '-{days} days')", "DATE(recorded_at) = DATE('now')")}
+    ''', params)
+
+    today_count = cursor.fetchone()['today_count']
+
+    conn.close()
+
+    return jsonify({
+        'mood_type_stats': mood_type_stats,
+        'daily_stats': daily_stats,
+        'overall': overall,
+        'today_count': today_count,
+        'days': days
+    })
+
+@app.route('/api/family/moods/trend', methods=['GET'])
+def get_mood_trend():
+    """获取情绪趋势数据"""
+    family_id = request.args.get('family_id')
+    elderly_id = request.args.get('elderly_id')
+    days = request.args.get('days', 30, type=int)
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    conditions = ['family_id = ?']
+    params = [family_id]
+
+    if elderly_id:
+        conditions.append('elderly_id = ?')
+        params.append(elderly_id)
+
+    conditions.append(f"DATE(recorded_at) >= DATE('now', '-{days} days')")
+
+    where_clause = ' AND '.join(conditions)
+
+    # 按日期获取情绪趋势
+    cursor.execute(f'''
+        SELECT
+            DATE(recorded_at) as date,
+            mood_type,
+            AVG(mood_score) as avg_score,
+            COUNT(*) as count
+        FROM mood_records
+        WHERE {where_clause}
+        GROUP BY DATE(recorded_at), mood_type
+        ORDER BY date ASC, count DESC
+    ''', params)
+
+    trend_data = []
+    for row in cursor.fetchall():
+        item = dict(row)
+        item['avg_score'] = round(item['avg_score'], 1) if item['avg_score'] else 0
+        trend_data.append(item)
+
+    conn.close()
+
+    return jsonify({
+        'trend': trend_data,
+        'days': days
+    })
 
 # ==================== 老人端 API ====================
 

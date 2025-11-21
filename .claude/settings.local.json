@@ -27,7 +27,8 @@
       "Bash(timeout /t 2)",
       "Bash(timeout /t 3)",
       "Bash(dir:*)",
-      "Bash(del kinecho.db)"
+      "Bash(del kinecho.db)",
+      "Bash(del d:ProjectsKinEchoserverkinecho.db)"
     ],
     "deny": [],
     "ask": []

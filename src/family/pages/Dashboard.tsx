@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { MetricCard } from '../components/MetricCard';
 import { TrendChart } from '../components/TrendChart';
+import * as moodService from '../services/moodService';
 
 /**
  * 家属端 Dashboard - 今天概览
@@ -18,7 +19,7 @@ import { TrendChart } from '../components/TrendChart';
  */
 
 interface DashboardProps {
-  onNavigate?: (page: 'interaction' | 'messages' | 'care' | 'alerts' | 'media') => void;
+  onNavigate?: (page: 'interaction' | 'messages' | 'care' | 'alerts' | 'media' | 'mood') => void;
 }
 
 interface ChatMessage {
@@ -32,10 +33,13 @@ interface ChatMessage {
 }
 
 const API_BASE_URL = 'http://127.0.0.1:5000';
+const familyId = 'family_001';
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const [isVideoFullscreen, setIsVideoFullscreen] = useState(false);
   const [todayInteractionCount, setTodayInteractionCount] = useState(0);
+  const [latestMood, setLatestMood] = useState<moodService.MoodRecord | null>(null);
+  const [moodStats, setMoodStats] = useState<moodService.MoodStatsResponse | null>(null);
 
   // 加载今日交互次数
   const loadTodayInteractionCount = async () => {
@@ -70,23 +74,39 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     }
   };
 
+  // 加载情绪数据
+  const loadMoodData = async () => {
+    try {
+      const [latest, stats] = await Promise.all([
+        moodService.getFamilyMoods(familyId, { limit: 1 }),
+        moodService.getMoodStats(familyId, { days: 7 }),
+      ]);
+
+      if (latest.records.length > 0) {
+        setLatestMood(latest.records[0]);
+      }
+      setMoodStats(stats);
+    } catch (error) {
+      console.error('加载情绪数据失败:', error);
+    }
+  };
+
   useEffect(() => {
     loadTodayInteractionCount();
+    loadMoodData();
     // 每30秒刷新一次
-    const interval = setInterval(loadTodayInteractionCount, 30000);
+    const interval = setInterval(() => {
+      loadTodayInteractionCount();
+      loadMoodData();
+    }, 30000);
     return () => clearInterval(interval);
   }, []);
 
-  // 模拟数据
-  const emotionData = [
-    { date: '11/7', value: 7 },
-    { date: '11/8', value: 6 },
-    { date: '11/9', value: 8 },
-    { date: '11/10', value: 5 },
-    { date: '11/11', value: 6 },
-    { date: '11/12', value: 7 },
-    { date: '11/13', value: 8 },
-  ];
+  // 情绪趋势数据 - 使用真实数据或默认数据
+  const emotionData = moodStats?.daily_stats.map(stat => ({
+    date: new Date(stat.date).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }),
+    value: stat.avg_score,
+  })) || [];
 
   const adherenceData = [
     { date: '11/7', value: 100 },
@@ -208,13 +228,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           />
           <MetricCard
             title="情绪状态"
-            value="良好"
-            subtitle="平均分 7.5/10"
+            value={latestMood ? `${moodService.moodEmojiMap[latestMood.mood_type]} ${moodService.moodLabelMap[latestMood.mood_type]}` : '暂无记录'}
+            subtitle={latestMood
+              ? `${latestMood.mood_score}分 · ${moodService.formatRecordTime(latestMood.recorded_at || latestMood.created_at || '')}`
+              : '等待老人记录情绪'}
             icon={Heart}
-            color="green"
-            trend="up"
-            trendValue="持续稳定"
-            onClick={() => onNavigate?.('interaction')}
+            color={latestMood && latestMood.mood_score >= 6 ? 'green' : latestMood && latestMood.mood_score >= 4 ? 'yellow' : 'red'}
+            onClick={() => onNavigate?.('mood')}
           />
           <MetricCard
             title="今日用药依从"

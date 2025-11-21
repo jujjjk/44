@@ -80,7 +80,7 @@ export const CarePlan: React.FC = () => {
       // 只在第一次加载失败时提示
       if (!apiConnected) {
         setToast({
-          message: '加载日程失败，请检查服务器连接。将显示模拟数据。',
+          message: '加载日程失败，请检查服务器是否已启动',
           type: 'warning',
         });
       }
@@ -119,132 +119,7 @@ export const CarePlan: React.FC = () => {
     };
   };
 
-  // 模拟数据（如果 API 未返回数据时使用）
-  const mockCareTasks: CareTask[] = [
-    // 用药计划
-    {
-      id: '1',
-      type: 'medication',
-      name: '氯沙坦',
-      dosage: '50mg',
-      route: '口服',
-      times: ['08:00', '20:00'],
-      withFood: true,
-      gracePeriod: 30,
-      active: true,
-      autoRemind: true,
-    },
-    {
-      id: '2',
-      type: 'medication',
-      name: '二甲双胍',
-      dosage: '500mg',
-      route: '口服',
-      times: ['08:00', '12:00', '18:00'],
-      withFood: true,
-      gracePeriod: 30,
-      active: true,
-      autoRemind: true,
-    },
-    {
-      id: '3',
-      type: 'medication',
-      name: '阿司匹林',
-      dosage: '100mg',
-      route: '口服',
-      times: ['21:00'],
-      withFood: false,
-      gracePeriod: 60,
-      active: true,
-      autoRemind: true,
-    },
-    // 运动计划
-    {
-      id: '4',
-      type: 'exercise',
-      name: '晨间散步',
-      description: '小区公园散步30分钟',
-      times: ['07:00'],
-      active: true,
-      autoRemind: true,
-    },
-    {
-      id: '5',
-      type: 'exercise',
-      name: '午后活动',
-      description: '太极拳或轻度拉伸',
-      times: ['15:00'],
-      active: true,
-      autoRemind: false,
-    },
-    // 饮食计划
-    {
-      id: '6',
-      type: 'meal',
-      name: '早餐',
-      description: '低盐低糖，营养均衡',
-      times: ['07:30'],
-      active: true,
-      autoRemind: true,
-    },
-    {
-      id: '7',
-      type: 'meal',
-      name: '午餐',
-      description: '主食+蔬菜+适量蛋白质',
-      times: ['12:00'],
-      active: true,
-      autoRemind: true,
-    },
-    {
-      id: '8',
-      type: 'meal',
-      name: '晚餐',
-      description: '清淡易消化',
-      times: ['18:00'],
-      active: true,
-      autoRemind: true,
-    },
-    // 饮水提醒
-    {
-      id: '9',
-      type: 'hydration',
-      name: '饮水提醒',
-      description: '每次200ml左右',
-      times: ['09:00', '11:00', '14:00', '16:00', '19:00'],
-      active: true,
-      autoRemind: true,
-    },
-    // 睡眠
-    {
-      id: '10',
-      type: 'sleep',
-      name: '午休',
-      description: '30-60分钟',
-      times: ['13:00'],
-      active: true,
-      autoRemind: false,
-    },
-    {
-      id: '11',
-      type: 'sleep',
-      name: '就寝',
-      description: '保证8小时睡眠',
-      times: ['21:30'],
-      active: true,
-      autoRemind: true,
-    },
-    // 健康检查
-    {
-      id: '12',
-      type: 'checkup',
-      name: '血压测量',
-      description: '记录并上传数据',
-      times: ['08:30', '20:30'],
-      active: true,
-      autoRemind: true,
-    },
-  ];
+  // 模拟数据已移除 - 始终使用真实API数据
 
   const careTypeConfig = {
     medication: { label: '用药', icon: Pill, color: 'blue' },
@@ -304,17 +179,13 @@ export const CarePlan: React.FC = () => {
     return colors[color as keyof typeof colors] || colors.gray;
   };
 
-  // 使用 API 数据或模拟数据
-  // 如果 API 已连接，始终使用 API 数据（即使为空数组）
-  // 如果 API 未连接，使用模拟数据
-  let careTasks: CareTask[] = mockCareTasks;
+  // 始终使用 API 数据
+  let careTasks: CareTask[] = [];
   try {
-    careTasks = apiConnected
-      ? schedules.map(convertScheduleToTask)
-      : mockCareTasks;
+    careTasks = schedules.map(convertScheduleToTask);
   } catch (error) {
     console.error('转换日程数据失败:', error);
-    careTasks = mockCareTasks;
+    careTasks = [];
   }
 
   const filteredTasks =

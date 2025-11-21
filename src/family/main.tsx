@@ -6,6 +6,7 @@ import { CarePlan } from './pages/CarePlan';
 import { AlertsAndCare } from './pages/AlertsAndCare';
 import { InteractionHistory } from './pages/InteractionHistory';
 import { FamilyMessages } from './pages/FamilyMessages';
+import { MoodHistory } from './pages/MoodHistory';
 import { ElderProfile } from './components/ElderProfile';
 import { EmergencyAlert } from './components/EmergencyAlert';
 import * as messageService from './services/messageService';
@@ -16,10 +17,11 @@ import {
   Bell,
   MessageCircle,
   Image,
+  Smile,
 } from 'lucide-react';
 import '../index.css';
 
-type Page = 'dashboard' | 'messages' | 'care' | 'alerts' | 'interaction' | 'media';
+type Page = 'dashboard' | 'messages' | 'care' | 'alerts' | 'interaction' | 'media' | 'mood';
 
 /**
  * 家属端应用
@@ -130,6 +132,8 @@ function FamilyApp() {
         return <FamilyMessages />;
       case 'media':
         return <MediaLibrary />;
+      case 'mood':
+        return <MoodHistory />;
       case 'care':
         return <CarePlan />;
       case 'alerts':
