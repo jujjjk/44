@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   MessageCircle,
   Heart,
@@ -21,8 +21,61 @@ interface DashboardProps {
   onNavigate?: (page: 'interaction' | 'messages' | 'care' | 'alerts' | 'media') => void;
 }
 
+interface ChatMessage {
+  username: string;
+  is_adopted: number;
+  type: 'fay' | 'member';
+  way: string;
+  content: string;
+  createtime: number;
+  timetext: string;
+}
+
+const API_BASE_URL = 'http://127.0.0.1:5000';
+
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
-  const [isVideoFullscreen, setIsVideoFullscreen] = React.useState(false);
+  const [isVideoFullscreen, setIsVideoFullscreen] = useState(false);
+  const [todayInteractionCount, setTodayInteractionCount] = useState(0);
+
+  // 加载今日交互次数
+  const loadTodayInteractionCount = async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/get-msg`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ username: 'User', limit: 300 }),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const messages: ChatMessage[] = data.list || [];
+
+        // 获取今天的开始时间戳（00:00:00）
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayTimestamp = Math.floor(today.getTime() / 1000);
+
+        // 统计今天老人说的话（type === 'member'）
+        const todayMemberMessages = messages.filter(
+          msg => msg.type === 'member' && msg.createtime >= todayTimestamp
+        );
+
+        setTodayInteractionCount(todayMemberMessages.length);
+      }
+    } catch (error) {
+      console.error('获取今日交互次数失败:', error);
+      // 失败时保持为0，不影响页面显示
+    }
+  };
+
+  useEffect(() => {
+    loadTodayInteractionCount();
+    // 每30秒刷新一次
+    const interval = setInterval(loadTodayInteractionCount, 30000);
+    return () => clearInterval(interval);
+  }, []);
 
   // 模拟数据
   const emotionData = [
@@ -146,13 +199,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         {/* 关键指标卡片 - 手机单列布局 */}
         <div className="grid grid-cols-2 gap-3 mb-4">
           <MetricCard
-            title="今日互动"
-            value="12次"
-            subtitle="平均时长 3.5 分钟"
+            title="今日交互"
+            value={`${todayInteractionCount}次`}
+            subtitle="老人与数字人对话"
             icon={MessageCircle}
             color="blue"
-            trend="up"
-            trendValue="比昨天多 3 次"
             onClick={() => onNavigate?.('interaction')}
           />
           <MetricCard
