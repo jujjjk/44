@@ -207,7 +207,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           />
           <MetricCard
             title="情绪状态"
-            value={latestMood ? `${moodService.moodEmojiMap[latestMood.mood_type]} ${moodService.moodLabelMap[latestMood.mood_type]}` : '暂无记录'}
+            value={latestMood ? moodService.moodEmojiMap[latestMood.mood_type] : '暂无记录'}
             subtitle={latestMood
               ? `${latestMood.mood_score}分 · ${moodService.formatRecordTime(latestMood.recorded_at || latestMood.created_at || '')}`
               : '等待老人记录情绪'}

@@ -7,9 +7,10 @@ import { MemoryPlayer } from '../components/MemoryPlayer';
 import { MediaPlayer } from '../components/MediaPlayer';
 import { EmergencySheet } from '../components/EmergencySheet';
 import { ScheduleList } from '../components/ScheduleList';
-import { ScheduleReminder } from '../components/ScheduleReminder';
+import { ScheduleReminderToast } from '../components/ScheduleReminderToast';
 import { ToastMessage } from '../components/ToastMessage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { TransparentMediaOverlay } from '../components/TransparentMediaOverlay';
 import * as scheduleService from '../services/scheduleService';
 import * as mediaService from '../services/mediaService';
 import * as messageService from '../services/messageService';
@@ -38,6 +39,13 @@ export const HomePage: React.FC = () => {
   const [recommendedMedia, setRecommendedMedia] = useState<mediaService.RecommendedMedia[]>([]);
   const [loadingMedia, setLoadingMedia] = useState(false);
   const [playedMessages, setPlayedMessages] = useState<Set<number>>(new Set()); // 记录已播报的留言ID
+  const [mediaOverlay, setMediaOverlay] = useState<{
+    filename: string;
+    type: 'photo' | 'video';
+    text?: string;
+    duration?: number;
+  } | null>(null); // 透明窗口媒体展示状态
+  const [isMicrophoneEnabled, setIsMicrophoneEnabled] = useState<boolean>(true); // 麦克风状态
   const familyId = 'family_001'; // 实际使用时从用户上下文获取
   const elderlyId = 1; // 老人用户ID，实际使用时从用户上下文获取
 
@@ -192,28 +200,112 @@ export const HomePage: React.FC = () => {
     return () => clearInterval(interval);
   }, [playedMessages]);
 
+  // 轮询媒体展示事件（每5秒检查一次）
+  const pollMediaEvents = async () => {
+    try {
+      const response = await fetch(
+        `http://localhost:8000/api/elderly/poll-media-events?family_id=${familyId}`
+      );
+
+      if (!response.ok) {
+        throw new Error(`轮询媒体事件失败: ${response.statusText}`);
+      }
+
+      const data = await response.json();
+
+      if (data.event && data.event.metadata) {
+        const metadata = data.event.metadata;
+        console.log('收到媒体展示事件:', metadata);
+
+        // 推送播报内容到数字人（与日程模块相同的逻辑）
+        if (metadata.avatar_text) {
+          console.log('准备调用 sendToAvatar，文本内容:', metadata.avatar_text);
+
+          // 确保麦克风已开启（媒体展示时需要数字人播报）
+          await ensureMicrophoneEnabled();
+
+          await sendToAvatar(metadata.avatar_text);
+          console.log('sendToAvatar 调用完成');
+        } else {
+          console.warn('没有 avatar_text，跳过数字人播报');
+        }
+
+        // 设置媒体展示状态，触发透明窗口弹出
+        setMediaOverlay({
+          filename: metadata.media_filename,
+          type: metadata.media_type || 'photo',
+          text: metadata.avatar_text,
+          duration: metadata.duration || 30,
+        });
+      }
+    } catch (error) {
+      console.error('轮询媒体事件错误:', error);
+    }
+  };
+
+  // 定时轮询媒体展示事件（每5秒检查一次）
+  useEffect(() => {
+    pollMediaEvents(); // 立即执行一次
+    const interval = setInterval(pollMediaEvents, 5000); // 每5秒检查
+    return () => clearInterval(interval);
+  }, []);
+
+  // 确保麦克风已开启
+  const ensureMicrophoneEnabled = async () => {
+    try {
+      console.log('[ensureMicrophoneEnabled] 确保麦克风已开启...');
+      const response = await fetch('http://127.0.0.1:5000/api/toggle-microphone', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: true }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`开启麦克风失败: ${response.statusText}`);
+      }
+
+      const result = await response.json();
+      console.log('[ensureMicrophoneEnabled] 麦克风状态:', result);
+    } catch (error) {
+      console.error('[ensureMicrophoneEnabled] 开启麦克风错误:', error);
+    }
+  };
+
   // 向数字人推送播报内容
   const sendToAvatar = async (text: string) => {
     try {
-      console.log('向数字人推送播报内容:', text);
+      console.log('[sendToAvatar] 开始推送播报内容:', text);
+      console.log('[sendToAvatar] 请求URL: http://127.0.0.1:5000/transparent-pass');
+
+      const requestBody = {
+        user: 'User',
+        text: text,
+      };
+      console.log('[sendToAvatar] 请求体:', requestBody);
+
       const response = await fetch('http://127.0.0.1:5000/transparent-pass', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          user: 'User',
-          text: text,
-        }),
+        body: JSON.stringify(requestBody),
       });
 
+      console.log('[sendToAvatar] 响应状态:', response.status, response.statusText);
+
       if (!response.ok) {
-        throw new Error(`推送播报失败: ${response.statusText}`);
+        const errorText = await response.text();
+        console.error('[sendToAvatar] 响应错误内容:', errorText);
+        throw new Error(`推送播报失败: ${response.status} ${response.statusText}`);
       }
 
-      console.log('播报内容推送成功');
+      const result = await response.json();
+      console.log('[sendToAvatar] 播报内容推送成功，响应:', result);
     } catch (error) {
-      console.error('推送播报内容错误:', error);
+      console.error('[sendToAvatar] 推送播报内容错误:', error);
+      // 不抛出错误，让流程继续（即使播报失败，也要显示媒体）
     }
   };
 
@@ -242,10 +334,37 @@ export const HomePage: React.FC = () => {
   // 模拟天气信息（实际使用时应从天气API获取）
   const weather = '晴 22°C';
 
-  const handleMicClick = () => {
-    setIsAvatarActive(true);
-    // 模拟语音唤醒
-    setTimeout(() => setIsAvatarActive(false), 3000);
+  // 切换麦克风开关
+  const handleMicClick = async () => {
+    try {
+      console.log('[handleMicClick] 切换麦克风状态，当前状态:', isMicrophoneEnabled);
+
+      // 先显示视觉反馈
+      setIsAvatarActive(true);
+      setTimeout(() => setIsAvatarActive(false), 1000);
+
+      // 调用麦克风切换API（不传参数则自动切换）
+      const response = await fetch('http://127.0.0.1:5000/api/toggle-microphone', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}), // 不传参数，自动切换状态
+      });
+
+      if (!response.ok) {
+        throw new Error(`切换麦克风失败: ${response.statusText}`);
+      }
+
+      const result = await response.json();
+      console.log('[handleMicClick] 麦克风切换结果:', result);
+
+      // 更新UI状态
+      setIsMicrophoneEnabled(result.enabled);
+
+    } catch (error) {
+      console.error('[handleMicClick] 切换麦克风错误:', error);
+    }
   };
 
   const handleFamilyClick = async () => {
@@ -444,8 +563,12 @@ export const HomePage: React.FC = () => {
       <div className="absolute right-4 flex flex-col gap-3 z-40" style={{ bottom: '38.2%', transform: 'translateY(50%)' }}>
         <button
           onClick={handleMicClick}
-          className="w-16 h-16 flex items-center justify-center bg-blue-500 hover:bg-blue-600 text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all"
-          aria-label="点击开始说话"
+          className={`w-16 h-16 flex items-center justify-center ${
+            isMicrophoneEnabled
+              ? 'bg-blue-500 hover:bg-blue-600'
+              : 'bg-gray-500 hover:bg-gray-600'
+          } text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all`}
+          aria-label={isMicrophoneEnabled ? '点击关闭麦克风' : '点击开启麦克风'}
         >
           <Mic size={32} strokeWidth={2.5} />
         </button>
@@ -591,9 +714,20 @@ export const HomePage: React.FC = () => {
         />
       )}
 
-      {/* 日程提醒弹窗 */}
+      {/* 透明窗口媒体展示 */}
+      {mediaOverlay && (
+        <TransparentMediaOverlay
+          mediaFilename={mediaOverlay.filename}
+          mediaType={mediaOverlay.type}
+          avatarText={mediaOverlay.text}
+          duration={mediaOverlay.duration}
+          onClose={() => setMediaOverlay(null)}
+        />
+      )}
+
+      {/* 日程提醒 Toast */}
       {reminderSchedule && (
-        <ScheduleReminder
+        <ScheduleReminderToast
           schedule={reminderSchedule}
           onComplete={async () => {
             try {
@@ -602,12 +736,10 @@ export const HomePage: React.FC = () => {
                 await scheduleService.updateScheduleStatus(reminderSchedule.id, 'completed');
               }
               setReminderSchedule(null);
-              setToastMessage({ type: 'success', message: '已标记完成' });
               // 重新加载日程列表
               loadTodaySchedules();
             } catch (error) {
               console.error('标记完成失败:', error);
-              setToastMessage({ type: 'info', message: '标记完成失败，请稍后重试' });
             }
           }}
           onSkip={async () => {
@@ -617,12 +749,10 @@ export const HomePage: React.FC = () => {
                 await scheduleService.updateScheduleStatus(reminderSchedule.id, 'skipped');
               }
               setReminderSchedule(null);
-              setToastMessage({ type: 'info', message: '已忽略此行程' });
               // 重新加载日程列表
               loadTodaySchedules();
             } catch (error) {
               console.error('忽略行程失败:', error);
-              setToastMessage({ type: 'info', message: '操作失败，请稍后重试' });
             }
           }}
           onDismiss={async () => {
@@ -651,7 +781,6 @@ export const HomePage: React.FC = () => {
                 });
                 console.log(`每日重复日程已推迟到 ${postponedTime.toLocaleTimeString()}，原日程保持不变`);
                 setReminderSchedule(null);
-                setToastMessage({ type: 'info', message: '已推迟执行，10分钟后再次提醒' });
               } else {
                 // 如果是一次性日程，更新数据库中的 schedule_time
                 const response = await fetch(
@@ -678,7 +807,6 @@ export const HomePage: React.FC = () => {
                 if (response.ok) {
                   console.log('一次性日程时间已更新为10分钟后:', postponedTime.toISOString());
                   setReminderSchedule(null);
-                  setToastMessage({ type: 'info', message: '已推迟执行，10分钟后再次提醒' });
                   // 从已显示列表中移除，允许10分钟后再次提醒
                   setShownReminders(prev => {
                     const newSet = new Set(prev);
@@ -695,7 +823,6 @@ export const HomePage: React.FC = () => {
               }
             } catch (error) {
               console.error('推迟执行失败:', error);
-              setToastMessage({ type: 'info', message: '推迟执行失败，请重试' });
             }
           }}
           onMissed={async () => {
@@ -706,13 +833,16 @@ export const HomePage: React.FC = () => {
                 await scheduleService.updateScheduleStatus(reminderSchedule.id, 'missed');
               }
               setReminderSchedule(null);
-              setToastMessage({ type: 'info', message: '日程已自动标记为已错过' });
               // 重新加载日程列表
               loadTodaySchedules();
             } catch (error) {
               console.error('标记已错过失败:', error);
               setReminderSchedule(null);
             }
+          }}
+          onClose={() => {
+            // 手动关闭提醒（不做任何操作，只是隐藏）
+            setReminderSchedule(null);
           }}
         />
       )}

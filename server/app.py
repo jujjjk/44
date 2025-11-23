@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 import sqlite3
 import os
 import json
+import requests
 from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
@@ -448,6 +449,9 @@ def get_family_alerts():
     conditions = ['a.family_id = ?', 'a.is_active = 1']
     params = [family_id]
 
+    # 排除媒体展示事件（这些只用于老人端轮询，不应出现在家属端通知列表）
+    conditions.append("a.alert_type != 'media_display'")
+
     # 支持status参数（兼容旧版）
     if status == 'unhandled':
         conditions.append('a.handled = 0')
@@ -665,47 +669,47 @@ def get_alerts_stats():
     conn = get_db()
     cursor = conn.cursor()
 
-    # 统计各级别消息数量
+    # 统计各级别消息数量（排除媒体展示事件）
     cursor.execute('''
         SELECT
             level,
             COUNT(*) as count
         FROM family_alerts
-        WHERE family_id = ? AND is_active = 1
+        WHERE family_id = ? AND is_active = 1 AND alert_type != 'media_display'
         GROUP BY level
     ''', (family_id,))
 
     level_stats = {row['level']: row['count'] for row in cursor.fetchall()}
 
-    # 统计各类型消息数量
+    # 统计各类型消息数量（排除媒体展示事件）
     cursor.execute('''
         SELECT
             alert_type,
             COUNT(*) as count
         FROM family_alerts
-        WHERE family_id = ? AND is_active = 1
+        WHERE family_id = ? AND is_active = 1 AND alert_type != 'media_display'
         GROUP BY alert_type
     ''', (family_id,))
 
     type_stats = {row['alert_type']: row['count'] for row in cursor.fetchall()}
 
-    # 统计已处理/未处理
+    # 统计已处理/未处理（排除媒体展示事件）
     cursor.execute('''
         SELECT
             COUNT(CASE WHEN handled = 0 THEN 1 END) as unhandled,
             COUNT(CASE WHEN handled = 1 THEN 1 END) as handled,
             COUNT(CASE WHEN read = 0 THEN 1 END) as unread
         FROM family_alerts
-        WHERE family_id = ? AND is_active = 1
+        WHERE family_id = ? AND is_active = 1 AND alert_type != 'media_display'
     ''', (family_id,))
 
     status_stats = dict(cursor.fetchone())
 
-    # 今日新增消息数
+    # 今日新增消息数（排除媒体展示事件）
     cursor.execute('''
         SELECT COUNT(*) as today_count
         FROM family_alerts
-        WHERE family_id = ? AND is_active = 1
+        WHERE family_id = ? AND is_active = 1 AND alert_type != 'media_display'
         AND DATE(created_at) = DATE('now')
     ''', (family_id,))
 
@@ -2065,6 +2069,148 @@ def get_recent_plays():
 def serve_upload(filename):
     """提供上传文件的访问"""
     return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
+
+# ==================== 数字人媒体展示 API ====================
+
+@app.route('/api/elderly/show-media', methods=['POST'])
+def show_media_on_avatar():
+    """
+    控制老人端在数字人主页中部弹出透明窗口展示媒体文件
+    参数:
+    - media_title: 媒体标题(用于查找媒体文件)
+    - avatar_text: 数字人播报内容
+    - duration: 展示时长(秒),默认30秒
+    """
+    data = request.json
+
+    required_fields = ['media_title', 'avatar_text']
+    if not all(field in data for field in required_fields):
+        return jsonify({'error': '缺少必需字段: media_title 和 avatar_text'}), 400
+
+    media_title = data['media_title']
+    avatar_text = data['avatar_text']
+    duration = data.get('duration', 30)  # 默认30秒
+
+    # 从数据库查找媒体文件
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('''
+        SELECT id, media_type, file_path, title
+        FROM media
+        WHERE title = ? AND is_active = 1
+        LIMIT 1
+    ''', (media_title,))
+
+    media_row = cursor.fetchone()
+
+    if not media_row:
+        conn.close()
+        return jsonify({'error': f'未找到标题为 "{media_title}" 的媒体文件'}), 404
+
+    media_dict = dict(media_row)
+    media_type = media_dict['media_type']
+    file_path = media_dict['file_path']
+
+    # 提取文件名(不含路径)
+    media_filename = os.path.basename(file_path)
+
+    try:
+        # 1. 推送播报内容到数字人（5000端口）
+        avatar_response = requests.post(
+            'http://127.0.0.1:5000/transparent-pass',
+            json={
+                'user': 'User',
+                'text': avatar_text
+            },
+            timeout=5
+        )
+
+        if not avatar_response.ok:
+            print(f'推送数字人播报失败: {avatar_response.status_code}')
+
+        # 2. 通知老人端弹出媒体展示窗口
+        # 创建媒体展示事件（使用 family_alerts 表的特殊类型）
+        cursor.execute('''
+            INSERT INTO family_alerts (
+                family_id, alert_type, level, title, message, metadata, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            data.get('family_id', 'family_001'),
+            'media_display',  # 特殊类型：媒体展示
+            'low',
+            media_title,  # 使用媒体标题作为标题
+            avatar_text,
+            json.dumps({
+                'media_filename': media_filename,
+                'media_type': media_type,
+                'media_title': media_title,
+                'avatar_text': avatar_text,
+                'duration': duration,
+                'event_type': 'show_media'
+            }),
+            'system'
+        ))
+
+        event_id = cursor.lastrowid
+        conn.commit()
+        conn.close()
+
+        return jsonify({
+            'success': True,
+            'event_id': event_id,
+            'message': '媒体展示请求已发送'
+        }), 201
+
+    except Exception as e:
+        print(f'处理媒体展示请求失败: {e}')
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/elderly/poll-media-events', methods=['GET'])
+def poll_media_events():
+    """
+    老人端轮询媒体展示事件
+    """
+    family_id = request.args.get('family_id', 'family_001')
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    # 查询未读的媒体展示事件
+    cursor.execute('''
+        SELECT * FROM family_alerts
+        WHERE family_id = ?
+        AND alert_type = 'media_display'
+        AND read = 0
+        AND is_active = 1
+        ORDER BY created_at DESC
+        LIMIT 1
+    ''', (family_id,))
+
+    row = cursor.fetchone()
+
+    if row:
+        alert = dict(row)
+        # 解析元数据
+        if alert['metadata']:
+            try:
+                alert['metadata'] = json.loads(alert['metadata'])
+            except:
+                alert['metadata'] = {}
+
+        # 标记为已读
+        cursor.execute('''
+            UPDATE family_alerts
+            SET read = 1, read_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        ''', (alert['id'],))
+        conn.commit()
+        conn.close()
+
+        return jsonify({'event': alert})
+    else:
+        conn.close()
+        return jsonify({'event': None})
 
 # ==================== 健康检查 ====================
 
