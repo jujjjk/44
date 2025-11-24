@@ -659,19 +659,8 @@ export const HomePage: React.FC = () => {
         </div>
       </div>
 
-      {/* 左下角 - 紧急求助按钮 */}
-      <div className="absolute left-4 bottom-4 z-40">
-        <button
-          onClick={handleEmergencyClick}
-          className="w-20 h-20 flex items-center justify-center bg-red-500 hover:bg-red-600 text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all animate-pulse"
-          aria-label="我不舒服，需要帮助"
-        >
-          <span className="text-4xl">🆘</span>
-        </button>
-      </div>
-
-      {/* 右侧按钮组 - 功能按钮垂直排列 */}
-      <div className="absolute right-4 flex flex-col gap-3 z-40" style={{ bottom: '38.2%', transform: 'translateY(50%)' }}>
+      {/* 左侧按钮组 - 功能按钮垂直排列 */}
+      <div className="absolute left-4 flex flex-col gap-3 z-40" style={{ bottom: '38.2%', transform: 'translateY(50%)' }}>
         <button
           onClick={handleMicClick}
           className={`w-16 h-16 flex items-center justify-center ${
@@ -696,6 +685,17 @@ export const HomePage: React.FC = () => {
           aria-label="查看照片和视频"
         >
           <Image size={32} strokeWidth={2.5} />
+        </button>
+      </div>
+
+      {/* 右下角 - 紧急求助按钮 */}
+      <div className="absolute right-4 bottom-4 z-40">
+        <button
+          onClick={handleEmergencyClick}
+          className="w-20 h-20 flex items-center justify-center bg-red-500 hover:bg-red-600 text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all animate-pulse"
+          aria-label="我不舒服，需要帮助"
+        >
+          <span className="text-4xl">🆘</span>
         </button>
       </div>
 
@@ -961,7 +961,7 @@ export const HomePage: React.FC = () => {
       )}
 
         {/* 调试按钮 - 方便演示 */}
-        <div className="absolute right-4 flex flex-col gap-3 opacity-30 hover:opacity-100 transition-opacity z-40" style={{ bottom: '50%' }}>
+        <div className="absolute left-4 flex flex-col gap-3 opacity-30 hover:opacity-100 transition-opacity z-40" style={{ top: '50%', transform: 'translateY(-50%)' }}>
           {/* 药物提醒按钮 - 只在前后30分钟有药物提醒时显示 */}
           {nearbyMedication && (
             <button

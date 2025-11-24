@@ -32,6 +32,10 @@ export interface XmovInitOptions {
 export interface XmovAvatarSDK {
   init(options: XmovInitOptions): Promise<void>;
   speak(text: string, isFirst: boolean, isEnd: boolean): void;
+  think(): void;
+  interactiveIdle(): void;
+  offlineMode(): void;
+  onlineMode(): void;
   destroy(): void;
 }
 

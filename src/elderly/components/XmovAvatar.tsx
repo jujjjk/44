@@ -38,6 +38,7 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
   const isConversationActiveRef = useRef<boolean>(false); // 追踪当前对话是否在进行中
   const hasSpeakStartedRef = useRef<boolean>(false); // 追踪当前对话是否已开始播放（用于处理 think 标签后的第一次播放）
   const isThinkingRef = useRef<boolean>(false); // 追踪是否正在思考中（<think> 和 </think> 之间）
+  const conversationTimeoutRef = useRef<number | null>(null); // 对话超时定时器
 
   // 使用 ref 保存最新的回调函数，避免触发 useEffect 重新执行
   const onSDKReadyRef = useRef(onSDKReady);
@@ -266,9 +267,71 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
       wsServiceRef.current.connect();
     };
 
-    const handleWebSocketMessage = (message: WebSocketMessage) => {
+    // 清除对话超时定时器
+    const clearConversationTimeout = () => {
+      if (conversationTimeoutRef.current) {
+        clearTimeout(conversationTimeoutRef.current);
+        conversationTimeoutRef.current = null;
+        console.log('[xmov] ⏱️ 清除对话超时定时器');
+      }
+    };
+
+    // 设置对话超时定时器（30秒无消息自动结束）
+    const resetConversationTimeout = () => {
+      clearConversationTimeout();
+
+      if (isConversationActiveRef.current && hasSpeakStartedRef.current) {
+        conversationTimeoutRef.current = window.setTimeout(() => {
+          console.warn('[xmov] ⏰ 对话超时，30秒未收到结束信号，强制结束对话');
+          if (sdkRef.current && hasSpeakStartedRef.current) {
+            try {
+              sdkRef.current.speak(' ', false, true);
+              console.log('[xmov] ✅ 已发送超时结束信号');
+            } catch (error) {
+              console.error('[xmov] ❌ 发送超时结束信号失败:', error);
+            }
+          }
+          isConversationActiveRef.current = false;
+          hasSpeakStartedRef.current = false;
+          isThinkingRef.current = false;
+        }, 30000); // 30秒超时
+        console.log('[xmov] ⏱️ 设置对话超时定时器（30秒）');
+      }
+    };
+
+    // 确保 AudioContext 处于运行状态（修复iOS和浏览器自动播放策略问题）
+    const ensureAudioContextRunning = async () => {
+      try {
+        if (typeof AudioContext === 'undefined' && typeof (window as any).webkitAudioContext === 'undefined') {
+          console.warn('[xmov] ⚠️ 浏览器不支持 AudioContext');
+          return;
+        }
+
+        const AudioContextClass = (window as any).AudioContext || (window as any).webkitAudioContext;
+        // 尝试获取全局的 audioContext（如果SDK暴露了的话）
+        const audioCtx = (window as any).audioContext || new AudioContextClass();
+
+        if (audioCtx.state === 'suspended') {
+          console.warn('[xmov] ⚠️ AudioContext 处于暂停状态，尝试恢复...');
+          await audioCtx.resume();
+          console.log('[xmov] ✅ AudioContext 已恢复到运行状态:', audioCtx.state);
+        } else {
+          console.log('[xmov] ✅ AudioContext 状态正常:', audioCtx.state);
+        }
+
+        // 保存到全局以便后续检查
+        (window as any).audioContext = audioCtx;
+      } catch (error) {
+        console.error('[xmov] ❌ AudioContext 检查/恢复失败:', error);
+      }
+    };
+
+    const handleWebSocketMessage = async (message: WebSocketMessage) => {
+      console.log('[xmov] 📨 handleWebSocketMessage 被调用');
+      console.log('[xmov] 📨 消息内容:', JSON.stringify(message, null, 2));
+
       if (!sdkRef.current) {
-        console.error('[xmov] SDK未就绪或speak方法不可用');
+        console.error('[xmov] ❌ SDK未就绪或speak方法不可用');
         return;
       }
 
@@ -277,17 +340,54 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
       const isFirst = Data.IsFirst === 1;
       const isEnd = Data.IsEnd === 1;
 
+      // 处理 log 消息（用于思考状态切换）
+      if (Data.Key === 'log') {
+        const logText = Data.Value || '';
+        console.log('[xmov] 📝 收到日志消息:', logText);
+
+        // 检测是否是思考状态
+        if (logText.includes('思考')) {
+          console.log('[xmov] 🧠 检测到思考状态日志，调用 SDK think()');
+          isThinkingRef.current = true;
+          try {
+            sdkRef.current.think();
+            console.log('[xmov] ✅ SDK 已切换到思考状态');
+          } catch (error) {
+            console.error('[xmov] ❌ 切换到思考状态失败:', error);
+          }
+        }
+        return; // log 消息不需要播放
+      }
+
       if (Data.Key === 'text') {
         text = Data.Value || '';
       } else if (Data.Key === 'audio') {
         text = Data.Text || '';
       }
 
+      console.log('[xmov] 📋 提取的文本:', text);
+      console.log('[xmov] 📋 isFirst:', isFirst, 'isEnd:', isEnd);
+
       // 检测到新对话开始（isFirst=1）
       if (isFirst) {
-        // 如果上一轮对话未结束，只记录警告，不发送空消息
+        // 清除旧的超时定时器
+        clearConversationTimeout();
+
+        // 如果上一轮对话未结束，强制结束
         if (isConversationActiveRef.current && hasSpeakStartedRef.current) {
-          console.warn('[xmov] ⚠️ 检测到新对话开始，上一轮对话被打断');
+          console.warn('[xmov] ⚠️ 检测到新对话开始，上一轮对话未结束，强制发送结束信号');
+          try {
+            // 先发送一个 is_end=true 来结束上一轮对话
+            sdkRef.current.speak(' ', false, true);
+            console.log('[xmov] ✅ 步骤1：已发送结束信号 (is_start=false, is_end=true)');
+
+            // 🔧 根据SDK文档要求：speak不允许连续调用，必须中间调用状态切换方法
+            // 调用 interactiveIdle() 切换状态，避免连续speak调用
+            sdkRef.current.interactiveIdle();
+            console.log('[xmov] ✅ 步骤2：已切换到待机互动状态（避免连续speak）');
+          } catch (error) {
+            console.error('[xmov] ❌ 强制结束对话失败:', error);
+          }
         }
         // 重置状态，开始新对话
         isConversationActiveRef.current = true;
@@ -300,28 +400,43 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
         const thinkStartIndex = text.indexOf('<think>');
         const thinkEndIndex = text.indexOf('</think>');
 
-        // 检测思考状态的变化
-        if (thinkStartIndex !== -1) {
+        // 检测思考结束标签（<think> 通过 log 消息处理）
+        if (thinkStartIndex !== -1 && !isThinkingRef.current) {
+          // 如果在 text 消息中检测到 <think>，也切换状态（兼容处理）
           isThinkingRef.current = true;
-          console.log('[xmov] 🧠 进入思考模式');
+          console.log('[xmov] 🧠 在 text 消息中检测到 <think>，调用 SDK think()');
+          try {
+            sdkRef.current.think();
+            console.log('[xmov] ✅ SDK 已切换到思考状态');
+          } catch (error) {
+            console.error('[xmov] ❌ 切换到思考状态失败:', error);
+          }
         }
-        if (thinkEndIndex !== -1) {
+        if (thinkEndIndex !== -1 && isThinkingRef.current) {
           isThinkingRef.current = false;
-          console.log('[xmov] 🧠 退出思考模式');
+          console.log('[xmov] 🧠 检测到 </think>，退出思考模式');
+          // 注意：不需要调用 interactiveIdle，因为接下来会调用 speak
         }
 
         let contentToSpeak = '';
 
         // 情况1: 当前正在思考中，且消息中没有 </think>
         if (isThinkingRef.current && thinkEndIndex === -1) {
-          console.log('[xmov] 🧠 正在思考中，跳过speak调用');
+          console.log('[xmov] 🧠 正在思考中，跳过内容播放');
           console.log('[xmov] 原始文本:', text);
-          // 如果是 isEnd，标记对话结束但不重置思考状态（可能跨对话思考）
-          if (isEnd) {
+          // 如果是 isEnd，必须发送结束信号给 SDK
+          if (isEnd && hasSpeakStartedRef.current) {
+            console.log('[xmov] 📢 虽然在思考中，但必须发送 is_end=true 结束对话');
+            try {
+              sdkRef.current.speak(' ', false, true);
+              console.log('[xmov] ✅ 已发送结束信号');
+            } catch (error) {
+              console.error('[xmov] ❌ 发送结束信号失败:', error);
+            }
             isConversationActiveRef.current = false;
             hasSpeakStartedRef.current = false;
           }
-          return; // 直接返回，不调用 speak
+          return; // 不播放思考内容
         }
         // 情况2: 同时包含 <think> 和 </think>（在同一条消息中完成思考）
         else if (thinkStartIndex !== -1 && thinkEndIndex !== -1 && thinkStartIndex < thinkEndIndex) {
@@ -345,26 +460,55 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
         // 如果有内容要播放
         if (contentToSpeak && contentToSpeak.trim()) {
           const shouldBeStart = !hasSpeakStartedRef.current;
-          console.log('[xmov] 🔊 调用speak:', contentToSpeak, { is_start: shouldBeStart, is_end: isEnd });
+          console.log('[xmov] 🔊 准备调用speak');
+          console.log('[xmov] 🔊 参数: contentToSpeak=', contentToSpeak);
+          console.log('[xmov] 🔊 参数: shouldBeStart=', shouldBeStart);
+          console.log('[xmov] 🔊 参数: isEnd=', isEnd);
+          console.log('[xmov] 🔊 状态: hasSpeakStartedRef=', hasSpeakStartedRef.current);
+          console.log('[xmov] 🔊 状态: isConversationActiveRef=', isConversationActiveRef.current);
           console.log('[xmov] 🔊 SDK实例状态:', {
             sdkExists: !!sdkRef.current,
             speakMethod: typeof sdkRef.current?.speak,
           });
           try {
+            // 🔧 在调用speak之前，确保AudioContext处于运行状态
+            await ensureAudioContextRunning();
+
+            console.log('[xmov] 🔊 ===== 正在调用 sdkRef.current.speak() =====');
             sdkRef.current.speak(contentToSpeak, shouldBeStart, isEnd);
+            console.log('[xmov] 🔊 ===== speak() 调用完成，无异常 =====');
+
             hasSpeakStartedRef.current = true; // 标记已开始播放
+
             if (isEnd) {
+              // 对话结束，清除超时定时器
+              clearConversationTimeout();
               isConversationActiveRef.current = false;
               hasSpeakStartedRef.current = false;
+              console.log('[xmov] 🔊 对话已结束，状态已重置');
+            } else {
+              // 对话继续，重置超时定时器
+              resetConversationTimeout();
+              console.log('[xmov] 🔊 对话进行中，已重置超时定时器');
             }
-            console.log('[xmov] 🔊 speak调用成功, 对话状态:', isConversationActiveRef.current ? '进行中' : '已结束');
+
+            console.log('[xmov] 🔊 最终状态: 对话状态=', isConversationActiveRef.current ? '进行中' : '已结束');
           } catch (error) {
             console.error('[xmov] ❌ speak调用失败:', error);
+            console.error('[xmov] ❌ 错误详情:', error);
           }
         } else {
-          console.log('[xmov] 移除思考内容后无有效内容，跳过speak调用');
-          // 如果是 isEnd，标记对话结束
-          if (isEnd) {
+          console.log('[xmov] ⚠️ 移除思考内容后无有效内容, contentToSpeak=', contentToSpeak);
+          // 如果是 isEnd，必须发送结束信号给 SDK（即使没有内容）
+          if (isEnd && hasSpeakStartedRef.current) {
+            console.log('[xmov] 📢 虽然无内容，但必须发送 is_end=true 结束对话');
+            try {
+              sdkRef.current.speak(' ', false, true);
+              console.log('[xmov] ✅ 已发送结束信号');
+            } catch (error) {
+              console.error('[xmov] ❌ 发送结束信号失败:', error);
+            }
+            clearConversationTimeout();
             isConversationActiveRef.current = false;
             hasSpeakStartedRef.current = false;
           }
@@ -377,6 +521,9 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
     return () => {
       mounted = false;
       if (initTimeout) clearTimeout(initTimeout);
+
+      // 清理对话超时定时器
+      clearConversationTimeout();
 
       // 清理 WebSocket
       if (wsServiceRef.current) {

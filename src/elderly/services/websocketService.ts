@@ -3,13 +3,16 @@
  */
 
 export interface WebSocketMessage {
+  Topic?: string;
   Data: {
-    Key: 'text' | 'audio' | 'question';
+    Key: 'text' | 'audio' | 'question' | 'log';
     Value?: string;
     Text?: string;
     IsFirst?: number;
     IsEnd?: number;
   };
+  Username?: string;
+  robot?: string;
 }
 
 export interface WebSocketServiceOptions {
@@ -115,6 +118,12 @@ export class WebSocketService {
             } else {
               console.warn('[Fay] 收到空音频文本');
             }
+          }
+          // 处理日志消息（思考中等状态提示）
+          else if (message.Data.Key === 'log') {
+            const logText = message.Data.Value || '';
+            console.log('[Fay] 收到日志消息:', logText);
+            this.onMessageCallback?.(message);
           }
           // 处理问题消息
           else if (message.Data.Key === 'question') {

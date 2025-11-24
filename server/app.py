@@ -2167,6 +2167,52 @@ def show_media_on_avatar():
         print(f'处理媒体展示请求失败: {e}')
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/elderly/hide-media', methods=['POST'])
+def hide_media_on_avatar():
+    """
+    控制老人端关闭当前显示的媒体窗口
+    参数:
+    - family_id: 家庭ID（可选，默认family_001）
+    """
+    data = request.json or {}
+    family_id = data.get('family_id', 'family_001')
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    try:
+        # 创建隐藏媒体事件
+        cursor.execute('''
+            INSERT INTO family_alerts (
+                family_id, alert_type, level, title, message, metadata, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            family_id,
+            'media_display',  # 使用相同类型
+            'low',
+            '关闭媒体显示',
+            '关闭当前显示的媒体',
+            json.dumps({
+                'event_type': 'hide_media'
+            }),
+            'system'
+        ))
+
+        event_id = cursor.lastrowid
+        conn.commit()
+        conn.close()
+
+        return jsonify({
+            'success': True,
+            'event_id': event_id,
+            'message': '关闭媒体请求已发送'
+        }), 201
+
+    except Exception as e:
+        print(f'处理关闭媒体请求失败: {e}')
+        conn.close()
+        return jsonify({'error': str(e)}), 500
+
 @app.route('/api/elderly/poll-media-events', methods=['GET'])
 def poll_media_events():
     """
