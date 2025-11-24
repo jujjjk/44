@@ -6,6 +6,7 @@ interface AvatarStageProps {
   websocketUrl?: string;
   onSDKStatusChange?: (status: 'loading' | 'ready' | 'error' | 'config-missing') => void;
   onWSStatusChange?: (status: 'disconnected' | 'connecting' | 'connected') => void;
+  onLogMessage?: (message: string) => void;
 }
 
 /**
@@ -18,6 +19,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   websocketUrl = 'ws://127.0.0.1:10002',
   onSDKStatusChange,
   onWSStatusChange,
+  onLogMessage,
 }) => {
   const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -43,6 +45,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         onSpeaking={handleSpeaking}
         onSDKStatusChange={onSDKStatusChange}
         onWSStatusChange={onWSStatusChange}
+        onLogMessage={onLogMessage}
       />
     </div>
   );

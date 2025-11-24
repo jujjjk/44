@@ -11,6 +11,7 @@ import { ScheduleReminderToast } from '../components/ScheduleReminderToast';
 import { ToastMessage } from '../components/ToastMessage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { TransparentMediaOverlay } from '../components/TransparentMediaOverlay';
+import { LogNotification } from '../components/LogNotification';
 import * as scheduleService from '../services/scheduleService';
 import * as mediaService from '../services/mediaService';
 import * as messageService from '../services/messageService';
@@ -49,6 +50,7 @@ export const HomePage: React.FC = () => {
   } | null>(null); // 透明窗口媒体展示状态
   const [isMicrophoneEnabled, setIsMicrophoneEnabled] = useState<boolean>(true); // 麦克风状态
   const [currentMood, setCurrentMood] = useState<moodService.MoodType | null>(null); // 当前情绪
+  const [logMessage, setLogMessage] = useState<string | null>(null); // WebSocket log消息
   const familyId = 'family_001'; // 实际使用时从用户上下文获取
   const elderlyId = 1; // 老人用户ID，实际使用时从用户上下文获取
 
@@ -577,6 +579,7 @@ export const HomePage: React.FC = () => {
             isActive={isAvatarActive}
             onSDKStatusChange={setSDKStatus}
             onWSStatusChange={setWSStatus}
+            onLogMessage={setLogMessage}
           />
         </div>
 
@@ -661,17 +664,28 @@ export const HomePage: React.FC = () => {
 
       {/* 左侧按钮组 - 功能按钮垂直排列 */}
       <div className="absolute left-4 flex flex-col gap-3 z-40" style={{ bottom: '38.2%', transform: 'translateY(50%)' }}>
-        <button
-          onClick={handleMicClick}
-          className={`w-16 h-16 flex items-center justify-center ${
-            isMicrophoneEnabled
-              ? 'bg-blue-500 hover:bg-blue-600'
-              : 'bg-gray-500 hover:bg-gray-600'
-          } text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all`}
-          aria-label={isMicrophoneEnabled ? '点击关闭麦克风' : '点击开启麦克风'}
-        >
-          <Mic size={32} strokeWidth={2.5} />
-        </button>
+        {/* 麦克风按钮容器 - 用于承载log通知 */}
+        <div className="relative">
+          <button
+            onClick={handleMicClick}
+            className={`w-16 h-16 flex items-center justify-center ${
+              isMicrophoneEnabled
+                ? 'bg-blue-500 hover:bg-blue-600'
+                : 'bg-gray-500 hover:bg-gray-600'
+            } text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all`}
+            aria-label={isMicrophoneEnabled ? '点击关闭麦克风' : '点击开启麦克风'}
+          >
+            <Mic size={32} strokeWidth={2.5} />
+          </button>
+
+          {/* Log通知 - 从麦克风按钮向右延伸 */}
+          {logMessage && (
+            <LogNotification
+              message={logMessage}
+              onHide={() => setLogMessage(null)}
+            />
+          )}
+        </div>
         <button
           onClick={handleFamilyClick}
           className="w-16 h-16 flex items-center justify-center bg-green-500 hover:bg-green-600 text-white rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all"

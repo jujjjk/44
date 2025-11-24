@@ -4,7 +4,7 @@ KinEcho 服务端 - Flask应用主入口
 """
 from flask import Flask, request, jsonify, send_from_directory, Response
 from flask_cors import CORS
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import sqlite3
 import os
 import json
@@ -14,6 +14,29 @@ from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 CORS(app)  # 允许跨域请求
+
+# 北京时区 (UTC+8)
+BEIJING_TZ = timezone(timedelta(hours=8))
+
+def get_beijing_time():
+    """获取当前北京时间"""
+    return datetime.now(BEIJING_TZ)
+
+def utc_to_beijing(utc_str):
+    """将UTC时间字符串转换为北京时间字符串"""
+    if not utc_str:
+        return None
+    try:
+        # 解析UTC时间（SQLite的CURRENT_TIMESTAMP格式）
+        utc_dt = datetime.strptime(utc_str, '%Y-%m-%d %H:%M:%S')
+        # 添加UTC时区信息
+        utc_dt = utc_dt.replace(tzinfo=timezone.utc)
+        # 转换为北京时间
+        beijing_dt = utc_dt.astimezone(BEIJING_TZ)
+        # 返回不带时区信息的字符串
+        return beijing_dt.strftime('%Y-%m-%d %H:%M:%S')
+    except:
+        return utc_str
 
 # 数据库配置
 DB_PATH = os.path.join(os.path.dirname(__file__), 'kinecho.db')
@@ -749,6 +772,11 @@ def get_family_messages():
         # 转换布尔值
         msg['played'] = bool(msg['played'])
         msg['liked'] = bool(msg['liked'])
+        # 转换UTC时间为北京时间
+        msg['created_at'] = utc_to_beijing(msg['created_at'])
+        msg['updated_at'] = utc_to_beijing(msg['updated_at'])
+        if msg.get('played_at'):
+            msg['played_at'] = utc_to_beijing(msg['played_at'])
         messages.append(msg)
 
     conn.close()
@@ -825,6 +853,11 @@ def get_elderly_messages():
         msg = dict(row)
         msg['played'] = bool(msg['played'])
         msg['liked'] = bool(msg['liked'])
+        # 转换UTC时间为北京时间
+        msg['created_at'] = utc_to_beijing(msg['created_at'])
+        msg['updated_at'] = utc_to_beijing(msg['updated_at'])
+        if msg.get('played_at'):
+            msg['played_at'] = utc_to_beijing(msg['played_at'])
         messages.append(msg)
 
     conn.close()
@@ -841,9 +874,10 @@ def get_pending_messages():
     conn = get_db()
     cursor = conn.cursor()
 
-    # 调试日志
-    current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    print(f"[DEBUG] 当前时间: {current_time}")
+    # 调试日志 - 使用北京时间
+    beijing_now = get_beijing_time()
+    current_time = beijing_now.strftime('%Y-%m-%d %H:%M:%S')
+    print(f"[DEBUG] 当前北京时间: {current_time}")
 
     cursor.execute('''
         SELECT * FROM family_messages
@@ -860,8 +894,8 @@ def get_pending_messages():
         print(f"[DEBUG] 留言 ID: {msg['id']}, 预约时间: {msg['scheduled_time']}")
         all_messages.append(msg)
 
-    # 在 Python 中进行时间比较（更可靠）
-    now = datetime.now()
+    # 在 Python 中进行时间比较（更可靠） - 使用北京时间
+    now = beijing_now.replace(tzinfo=None)  # 移除时区信息以便比较
     messages = []
     for msg in all_messages:
         try:
@@ -875,11 +909,16 @@ def get_pending_messages():
 
             scheduled_time = datetime.strptime(scheduled_str, '%Y-%m-%d %H:%M:%S')
 
-            print(f"[DEBUG] 解析后时间: {scheduled_time}, 当前时间: {now}, 已到期: {scheduled_time <= now}")
+            print(f"[DEBUG] 解析后时间: {scheduled_time}, 当前北京时间: {now}, 已到期: {scheduled_time <= now}")
 
             if scheduled_time <= now:
                 msg['played'] = bool(msg['played'])
                 msg['liked'] = bool(msg['liked'])
+                # 转换UTC时间为北京时间
+                msg['created_at'] = utc_to_beijing(msg['created_at'])
+                msg['updated_at'] = utc_to_beijing(msg['updated_at'])
+                if msg.get('played_at'):
+                    msg['played_at'] = utc_to_beijing(msg['played_at'])
                 messages.append(msg)
         except Exception as e:
             print(f"[DEBUG] 时间解析错误: {e}, 原始值: {msg['scheduled_time']}")

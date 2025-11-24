@@ -12,6 +12,7 @@ interface XmovAvatarProps {
   onSpeaking?: (isSpeaking: boolean) => void;
   onSDKStatusChange?: (status: 'loading' | 'ready' | 'error' | 'config-missing') => void;
   onWSStatusChange?: (status: 'disconnected' | 'connecting' | 'connected') => void;
+  onLogMessage?: (message: string) => void;
 }
 
 /**
@@ -27,6 +28,7 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
   onSpeaking,
   onSDKStatusChange,
   onWSStatusChange,
+  onLogMessage,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const sdkRef = useRef<XmovAvatarSDK | null>(null);
@@ -344,6 +346,11 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
       if (Data.Key === 'log') {
         const logText = Data.Value || '';
         console.log('[xmov] 📝 收到日志消息:', logText);
+
+        // 传递log消息给父组件显示
+        if (onLogMessage) {
+          onLogMessage(logText);
+        }
 
         // 检测是否是思考状态
         if (logText.includes('思考')) {

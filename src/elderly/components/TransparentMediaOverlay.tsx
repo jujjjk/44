@@ -21,9 +21,18 @@ export const TransparentMediaOverlay: React.FC<TransparentMediaOverlayProps> = (
   onClose,
 }) => {
   const [autoCloseTimer, setAutoCloseTimer] = useState<number>(duration);
+  const [isClosing, setIsClosing] = useState<boolean>(false);
 
   // 构建媒体文件URL
   const mediaUrl = `http://localhost:8000/uploads/${mediaFilename}`;
+
+  // 处理关闭（带淡出动画）
+  const handleClose = () => {
+    setIsClosing(true);
+    setTimeout(() => {
+      onClose();
+    }, 300); // 等待淡出动画完成
+  };
 
   // 自动关闭倒计时
   useEffect(() => {
@@ -31,7 +40,7 @@ export const TransparentMediaOverlay: React.FC<TransparentMediaOverlayProps> = (
       setAutoCloseTimer((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          onClose();
+          handleClose();
           return 0;
         }
         return prev - 1;
@@ -39,12 +48,14 @@ export const TransparentMediaOverlay: React.FC<TransparentMediaOverlayProps> = (
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [onClose]);
+  }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none animate-fadeIn">
+    <div className={`fixed inset-0 z-50 flex items-center justify-center transition-opacity duration-300 ${
+      isClosing ? 'opacity-0' : 'opacity-100'
+    }`}>
       {/* 媒体内容容器 - 下调10% */}
-      <div className="relative w-full h-full flex flex-col items-center justify-center p-4 pt-[calc(1rem+10vh)] pointer-events-auto">
+      <div className="relative w-full h-full flex flex-col items-center justify-center p-4 pt-[calc(1rem+10vh)]">
         {/* 媒体内容 - 尽量大 */}
         <div className="relative max-w-full max-h-full flex items-center justify-center">
           {mediaType === 'photo' ? (
@@ -78,7 +89,7 @@ export const TransparentMediaOverlay: React.FC<TransparentMediaOverlayProps> = (
 
             {/* 关闭按钮 */}
             <button
-              onClick={onClose}
+              onClick={handleClose}
               className="w-10 h-10 flex items-center justify-center bg-black/40 backdrop-blur-md hover:bg-black/60 text-white rounded-full transition-all hover:scale-110 active:scale-95"
               aria-label="关闭"
             >
