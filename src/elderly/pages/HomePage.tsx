@@ -15,6 +15,8 @@ import * as scheduleService from '../services/scheduleService';
 import * as mediaService from '../services/mediaService';
 import * as messageService from '../services/messageService';
 import * as alertService from '../services/alertService';
+import * as moodService from '../../family/services/moodService';
+import { useToastSSE } from '../hooks/useToastSSE';
 
 /**
  * 老人端主页
@@ -46,8 +48,83 @@ export const HomePage: React.FC = () => {
     duration?: number;
   } | null>(null); // 透明窗口媒体展示状态
   const [isMicrophoneEnabled, setIsMicrophoneEnabled] = useState<boolean>(true); // 麦克风状态
+  const [currentMood, setCurrentMood] = useState<moodService.MoodType | null>(null); // 当前情绪
   const familyId = 'family_001'; // 实际使用时从用户上下文获取
   const elderlyId = 1; // 老人用户ID，实际使用时从用户上下文获取
+
+  // 轮询检查联系家人的alerts（与家属端相同的方案）
+  useEffect(() => {
+    let lastAlertId = 0; // 记录上次处理的alert ID
+    let isInitialized = false; // 标记是否已初始化
+
+    const checkContactFamilyAlerts = async () => {
+      try {
+        const response = await fetch(
+          `http://localhost:8000/api/family/alerts?family_id=${familyId}&handled=false&alert_type=contact_family&limit=1`
+        );
+
+        if (!response.ok) {
+          console.error('[HomePage] 查询alerts失败:', response.status);
+          return;
+        }
+
+        const data = await response.json();
+        const alerts = data.alerts || [];
+
+        if (alerts.length > 0) {
+          const alert = alerts[0];
+
+          // 首次初始化：只记录ID，不显示Toast（避免刷新页面时重复显示旧alert）
+          if (!isInitialized) {
+            lastAlertId = alert.id;
+            isInitialized = true;
+            console.log('[HomePage] 初始化lastAlertId:', lastAlertId);
+            return;
+          }
+
+          // 只处理新的alert（避免重复显示）
+          if (alert.id > lastAlertId) {
+            lastAlertId = alert.id;
+
+            console.log('[HomePage] ✓ 收到联系家人alert:', alert);
+
+            // 显示Toast
+            const message = alert.metadata?.is_emergency
+              ? "正在紧急通知家人..."
+              : "正在通知家人...";
+
+            setToastMessage({
+              type: 'calling',
+              message: message
+            });
+            console.log('[HomePage] ✓ Toast已显示:', message);
+
+            // 10秒后自动关闭
+            setTimeout(() => {
+              console.log('[HomePage] 关闭Toast');
+              setToastMessage(null);
+            }, 10000);
+          }
+        } else {
+          // 没有未处理的alert时，标记为已初始化
+          if (!isInitialized) {
+            isInitialized = true;
+            console.log('[HomePage] 初始化完成，当前无未处理alert');
+          }
+        }
+      } catch (error) {
+        console.error('[HomePage] 检查alerts失败:', error);
+      }
+    };
+
+    // 立即执行一次
+    checkContactFamilyAlerts();
+
+    // 每2秒检查一次新alerts
+    const interval = setInterval(checkContactFamilyAlerts, 2000);
+
+    return () => clearInterval(interval);
+  }, [familyId]);
 
   // 加载今日日程
   useEffect(() => {
@@ -55,6 +132,37 @@ export const HomePage: React.FC = () => {
     // 每分钟刷新一次
     const interval = setInterval(loadTodaySchedules, 60000);
     return () => clearInterval(interval);
+  }, []);
+
+  // 监听日程状态变化，自动关闭已完成/已忽略的弹窗
+  useEffect(() => {
+    if (reminderSchedule && reminderSchedule.id) {
+      // 在最新的日程列表中查找当前弹窗对应的日程
+      const updatedSchedule = todaySchedules.find(s => s.id === reminderSchedule.id);
+      // 如果日程状态不是pending，关闭弹窗
+      if (updatedSchedule && updatedSchedule.status !== 'pending') {
+        console.log(`日程 ${reminderSchedule.title} 状态已变更为 ${updatedSchedule.status}，关闭弹窗`);
+        setReminderSchedule(null);
+      }
+    }
+  }, [todaySchedules, reminderSchedule]);
+
+
+  // 加载当前情绪
+  const loadCurrentMood = async () => {
+    try {
+      const response = await moodService.getFamilyMoods(familyId, { limit: 1 });
+      if (response.records && response.records.length > 0) {
+        setCurrentMood(response.records[0].mood_type);
+      }
+    } catch (error) {
+      console.error('加载当前情绪失败:', error);
+    }
+  };
+
+  // 初始化加载当前情绪
+  useEffect(() => {
+    loadCurrentMood();
   }, []);
 
   // 加载推荐媒体
@@ -80,6 +188,9 @@ export const HomePage: React.FC = () => {
       // 遍历今日日程，查找需要提醒的
       todaySchedules.forEach((schedule) => {
         if (!schedule.id) return;
+
+        // 只处理待执行状态的日程
+        if (schedule.status !== 'pending') return;
 
         // 已经提醒过的跳过
         if (shownReminders.has(schedule.id)) return;
@@ -626,6 +737,8 @@ export const HomePage: React.FC = () => {
           elderlyId={elderlyId}
           onMoodSelect={(mood) => {
             console.log('Selected mood:', mood);
+            // 更新当前情绪显示
+            setCurrentMood(mood as moodService.MoodType);
             // 根据心情触发不同的回忆内容
             setActiveOverlay('memory');
           }}
@@ -862,7 +975,7 @@ export const HomePage: React.FC = () => {
             onClick={() => setActiveOverlay('mood')}
             className="w-16 h-16 flex items-center justify-center bg-amber-500 text-white text-3xl rounded-full shadow-2xl backdrop-blur-sm hover:scale-110 active:scale-95 transition-all"
           >
-            😊
+            {currentMood ? moodService.moodEmojiMap[currentMood] : '😊'}
           </button>
         </div>
       </div>

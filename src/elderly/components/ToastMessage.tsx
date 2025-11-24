@@ -34,13 +34,13 @@ export const ToastMessage: React.FC<ToastMessageProps> = ({ type, message, onClo
     }
   };
 
-  // 3秒后自动关闭
-  React.useEffect(() => {
-    const timer = setTimeout(() => {
-      onClose();
-    }, 3000);
-    return () => clearTimeout(timer);
-  }, [onClose]);
+  // 不自动关闭，由调用方控制关闭时间
+  // React.useEffect(() => {
+  //   const timer = setTimeout(() => {
+  //     onClose();
+  //   }, 3000);
+  //   return () => clearTimeout(timer);
+  // }, [onClose]);
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">

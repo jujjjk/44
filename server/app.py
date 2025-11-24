@@ -2,12 +2,13 @@
 KinEcho 服务端 - Flask应用主入口
 支持家人端和老人端的日程同步管理
 """
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, Response
 from flask_cors import CORS
 from datetime import datetime, timedelta
 import sqlite3
 import os
 import json
+import time
 import requests
 from werkzeug.utils import secure_filename
 
@@ -2211,6 +2212,117 @@ def poll_media_events():
     else:
         conn.close()
         return jsonify({'event': None})
+
+# ==================== 老人端Toast通知 ====================
+
+# 全局变量存储待显示的toast（内存中，重启会丢失）
+pending_toasts = {}  # key: family_id, value: list of toast objects
+
+# SSE连接管理
+sse_clients = {}  # key: family_id, value: list of response queues
+
+@app.route('/api/elderly/toast', methods=['POST'])
+def create_toast():
+    """创建老人端Toast通知（供MCP工具调用）"""
+    data = request.json
+
+    family_id = data.get('family_id')
+    toast_type = data.get('type', 'info')  # success, info, calling
+    message = data.get('message')
+    duration = data.get('duration', 3000)  # 默认3秒
+
+    if not family_id or not message:
+        return jsonify({'error': '缺少必需参数'}), 400
+
+    # 创建toast对象
+    toast = {
+        'id': int(time.time() * 1000),  # 使用时间戳作为ID
+        'type': toast_type,
+        'message': message,
+        'duration': duration,
+        'created_at': datetime.now().isoformat()
+    }
+
+    # 添加到待显示列表（备用轮询方式）
+    if family_id not in pending_toasts:
+        pending_toasts[family_id] = []
+    pending_toasts[family_id].append(toast)
+
+    # 通过SSE推送给连接的客户端
+    if family_id in sse_clients:
+        for client_queue in sse_clients[family_id]:
+            try:
+                client_queue.put(toast)
+            except:
+                pass  # 客户端可能已断开
+
+    return jsonify({'success': True, 'toast_id': toast['id']}), 201
+
+@app.route('/api/elderly/toast/poll', methods=['GET'])
+def poll_toast():
+    """老人端轮询获取待显示的Toast（备用方案）"""
+    family_id = request.args.get('family_id')
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    # 获取并清空该family的待显示toast
+    toasts = pending_toasts.get(family_id, [])
+    if toasts:
+        # 返回最新的toast，并从列表中移除
+        toast = toasts.pop(0)
+        return jsonify({'toast': toast})
+
+    return jsonify({'toast': None})
+
+@app.route('/api/elderly/toast/stream', methods=['GET'])
+def toast_stream():
+    """SSE端点：实时推送Toast通知"""
+    family_id = request.args.get('family_id')
+
+    if not family_id:
+        return jsonify({'error': '缺少family_id参数'}), 400
+
+    def generate():
+        import queue
+
+        # 为此客户端创建队列
+        client_queue = queue.Queue()
+
+        # 注册客户端
+        if family_id not in sse_clients:
+            sse_clients[family_id] = []
+        sse_clients[family_id].append(client_queue)
+
+        try:
+            # 发送连接成功消息
+            yield f"data: {json.dumps({'type': 'connected'})}\n\n"
+
+            # 持续监听队列
+            while True:
+                try:
+                    # 等待新的toast（30秒超时，发送心跳）
+                    toast = client_queue.get(timeout=30)
+                    yield f"data: {json.dumps(toast)}\n\n"
+                except queue.Empty:
+                    # 发送心跳保持连接
+                    yield f": heartbeat\n\n"
+        finally:
+            # 客户端断开时清理
+            if family_id in sse_clients:
+                sse_clients[family_id].remove(client_queue)
+                if not sse_clients[family_id]:
+                    del sse_clients[family_id]
+
+    return Response(
+        generate(),
+        mimetype='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+            'Connection': 'keep-alive'
+        }
+    )
 
 # ==================== 健康检查 ====================
 

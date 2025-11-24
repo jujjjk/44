@@ -109,7 +109,7 @@ function FamilyApp() {
   }, []);
 
   // 保存老人信息
-  const handleSaveElderInfo = (updatedInfo: typeof elderInfo) => {
+  const handleSaveElderInfo = (updatedInfo: any) => {
     setElderInfo(updatedInfo);
     // TODO: 这里可以添加API调用，将数据保存到后端
     console.log('保存老人信息:', updatedInfo);

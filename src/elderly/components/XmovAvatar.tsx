@@ -35,6 +35,9 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
   const [wsStatus, setWsStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [loadingProgress, setLoadingProgress] = useState<number>(0);
+  const isConversationActiveRef = useRef<boolean>(false); // 追踪当前对话是否在进行中
+  const hasSpeakStartedRef = useRef<boolean>(false); // 追踪当前对话是否已开始播放（用于处理 think 标签后的第一次播放）
+  const isThinkingRef = useRef<boolean>(false); // 追踪是否正在思考中（<think> 和 </think> 之间）
 
   // 使用 ref 保存最新的回调函数，避免触发 useEffect 重新执行
   const onSDKReadyRef = useRef(onSDKReady);
@@ -280,17 +283,91 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
         text = Data.Text || '';
       }
 
+      // 检测到新对话开始（isFirst=1）
+      if (isFirst) {
+        // 如果上一轮对话未结束，只记录警告，不发送空消息
+        if (isConversationActiveRef.current && hasSpeakStartedRef.current) {
+          console.warn('[xmov] ⚠️ 检测到新对话开始，上一轮对话被打断');
+        }
+        // 重置状态，开始新对话
+        isConversationActiveRef.current = true;
+        hasSpeakStartedRef.current = false;
+        isThinkingRef.current = false; // 新对话开始，重置思考状态
+        console.log('[xmov] 🆕 新对话开始');
+      }
+
       if (text && text.trim()) {
-        console.log('[xmov] 🔊 调用speak:', text, { is_start: isFirst, is_end: isEnd });
-        console.log('[xmov] 🔊 SDK实例状态:', {
-          sdkExists: !!sdkRef.current,
-          speakMethod: typeof sdkRef.current?.speak,
-        });
-        try {
-          sdkRef.current.speak(text, isFirst, isEnd);
-          console.log('[xmov] 🔊 speak调用成功');
-        } catch (error) {
-          console.error('[xmov] ❌ speak调用失败:', error);
+        const thinkStartIndex = text.indexOf('<think>');
+        const thinkEndIndex = text.indexOf('</think>');
+
+        // 检测思考状态的变化
+        if (thinkStartIndex !== -1) {
+          isThinkingRef.current = true;
+          console.log('[xmov] 🧠 进入思考模式');
+        }
+        if (thinkEndIndex !== -1) {
+          isThinkingRef.current = false;
+          console.log('[xmov] 🧠 退出思考模式');
+        }
+
+        let contentToSpeak = '';
+
+        // 情况1: 当前正在思考中，且消息中没有 </think>
+        if (isThinkingRef.current && thinkEndIndex === -1) {
+          console.log('[xmov] 🧠 正在思考中，跳过speak调用');
+          console.log('[xmov] 原始文本:', text);
+          // 如果是 isEnd，标记对话结束但不重置思考状态（可能跨对话思考）
+          if (isEnd) {
+            isConversationActiveRef.current = false;
+            hasSpeakStartedRef.current = false;
+          }
+          return; // 直接返回，不调用 speak
+        }
+        // 情况2: 同时包含 <think> 和 </think>（在同一条消息中完成思考）
+        else if (thinkStartIndex !== -1 && thinkEndIndex !== -1 && thinkStartIndex < thinkEndIndex) {
+          const beforeThink = text.substring(0, thinkStartIndex);
+          const afterThink = text.substring(thinkEndIndex + 8); // 8 是 '</think>' 的长度
+          contentToSpeak = (beforeThink + afterThink).trim();
+          console.log('[xmov] 🧠 检测到完整的 <think> 标签，移除思考内容');
+          console.log('[xmov] 原始文本:', text);
+          console.log('[xmov] 移除思考后:', contentToSpeak);
+        }
+        // 情况3: 只有 </think>（跨消息思考结束）
+        else if (thinkStartIndex === -1 && thinkEndIndex !== -1) {
+          contentToSpeak = text.substring(thinkEndIndex + 8).trim();
+          console.log('[xmov] 🧠 检测到 </think> 标签（跨消息思考结束），提取后续内容:', contentToSpeak);
+        }
+        // 情况4: 没有思考标签，正常内容
+        else {
+          contentToSpeak = text;
+        }
+
+        // 如果有内容要播放
+        if (contentToSpeak && contentToSpeak.trim()) {
+          const shouldBeStart = !hasSpeakStartedRef.current;
+          console.log('[xmov] 🔊 调用speak:', contentToSpeak, { is_start: shouldBeStart, is_end: isEnd });
+          console.log('[xmov] 🔊 SDK实例状态:', {
+            sdkExists: !!sdkRef.current,
+            speakMethod: typeof sdkRef.current?.speak,
+          });
+          try {
+            sdkRef.current.speak(contentToSpeak, shouldBeStart, isEnd);
+            hasSpeakStartedRef.current = true; // 标记已开始播放
+            if (isEnd) {
+              isConversationActiveRef.current = false;
+              hasSpeakStartedRef.current = false;
+            }
+            console.log('[xmov] 🔊 speak调用成功, 对话状态:', isConversationActiveRef.current ? '进行中' : '已结束');
+          } catch (error) {
+            console.error('[xmov] ❌ speak调用失败:', error);
+          }
+        } else {
+          console.log('[xmov] 移除思考内容后无有效内容，跳过speak调用');
+          // 如果是 isEnd，标记对话结束
+          if (isEnd) {
+            isConversationActiveRef.current = false;
+            hasSpeakStartedRef.current = false;
+          }
         }
       }
     };
