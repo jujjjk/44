@@ -7,6 +7,9 @@ interface AvatarStageProps {
   onSDKStatusChange?: (status: 'loading' | 'ready' | 'error' | 'config-missing') => void;
   onWSStatusChange?: (status: 'disconnected' | 'connecting' | 'connected') => void;
   onLogMessage?: (message: string) => void;
+  onIdleStateChange?: (isIdle: boolean) => void;
+  idleTimeout?: number;
+  resetIdleTrigger?: number;
 }
 
 /**
@@ -20,6 +23,9 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   onSDKStatusChange,
   onWSStatusChange,
   onLogMessage,
+  onIdleStateChange,
+  idleTimeout,
+  resetIdleTrigger,
 }) => {
   const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -46,6 +52,9 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         onSDKStatusChange={onSDKStatusChange}
         onWSStatusChange={onWSStatusChange}
         onLogMessage={onLogMessage}
+        onIdleStateChange={onIdleStateChange}
+        idleTimeout={idleTimeout}
+        resetIdleTrigger={resetIdleTrigger}
       />
     </div>
   );

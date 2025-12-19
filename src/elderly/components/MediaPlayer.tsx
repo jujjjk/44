@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { ThumbsUp, ThumbsDown, X, Grid3x3 } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ThumbsUp, ThumbsDown, X, Grid3x3, Volume2, VolumeX, Pause, Play } from 'lucide-react';
 import * as mediaService from '../services/mediaService';
 import { MediaLibraryGrid } from './MediaLibraryGrid';
 
@@ -26,6 +26,9 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [playStartTime, setPlayStartTime] = useState<Date | null>(null);
   const [hasGivenFeedback, setHasGivenFeedback] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
+  const [isMuted, setIsMuted] = useState(true); // 默认静音以支持自动播放
+  const [isPaused, setIsPaused] = useState(false); // 是否暂停自动切换
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   // 加载推荐媒体
   useEffect(() => {
@@ -117,26 +120,64 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     }
   };
 
-  // 下一个媒体
+  // 下一个媒体（循环播放）
   const handleNext = async () => {
     await recordPlay(true);
 
-    if (currentIndex < recommendedMedia.length - 1) {
-      const nextIndex = currentIndex + 1;
-      setCurrentIndex(nextIndex);
-      // 记录下一个媒体的播放
-      recordPlayStart(recommendedMedia[nextIndex].id);
-    } else {
-      // 已经是最后一个，重新加载
-      await loadRecommendedMedia();
-      setCurrentIndex(0);
-    }
+    // 计算下一个索引（循环播放）
+    const nextIndex = (currentIndex + 1) % recommendedMedia.length;
+    setCurrentIndex(nextIndex);
+    // 记录下一个媒体的播放
+    recordPlayStart(recommendedMedia[nextIndex].id);
+
+    console.log(`[MediaPlayer] 切换到媒体 ${nextIndex + 1}/${recommendedMedia.length}`);
   };
 
   // 关闭播放器
   const handleClose = async () => {
     await recordPlay(false);
     onClose?.();
+  };
+
+  // 切换静音状态
+  const toggleMute = () => {
+    setIsMuted(prev => !prev);
+    if (videoRef.current) {
+      videoRef.current.muted = !isMuted;
+      // 如果取消静音，确保视频继续播放
+      if (isMuted && videoRef.current.paused) {
+        videoRef.current.play().catch(err => {
+          console.error('播放失败:', err);
+        });
+      }
+    }
+  };
+
+  // 图片自动切换定时器（15秒后切换到下一个）
+  useEffect(() => {
+    if (!currentMedia || currentMedia.media_type !== 'photo' || isPaused) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      console.log('[MediaPlayer] 图片展示15秒，自动切换到下一个');
+      handleNext();
+    }, 15 * 1000); // 15秒
+
+    return () => clearTimeout(timer);
+  }, [currentIndex, currentMedia, isPaused]);
+
+  // 切换暂停状态
+  const togglePause = () => {
+    setIsPaused(prev => !prev);
+    // 如果是视频，同步暂停/播放视频
+    if (videoRef.current) {
+      if (isPaused) {
+        videoRef.current.play().catch(err => console.error('播放失败:', err));
+      } else {
+        videoRef.current.pause();
+      }
+    }
   };
 
   if (loading) {
@@ -202,11 +243,14 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           />
         ) : (
           <video
+            ref={videoRef}
             src={mediaService.getMediaUrl(currentMedia.file_path)}
             controls
-            autoPlay
+            autoPlay={!isPaused}
+            muted={isMuted}
+            playsInline
             className="max-w-full max-h-full"
-            onEnded={handleNext}
+            onEnded={() => !isPaused && handleNext()}
           />
         )}
       </div>
@@ -218,41 +262,41 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           <button
             onClick={() => handleFeedback('like')}
             disabled={hasGivenFeedback}
-            className={`
-              ${hasGivenFeedback ? 'bg-gray-600 cursor-not-allowed' : 'bg-green-500 hover:bg-green-600'}
-              text-white
-              flex items-center justify-center gap-2
-              px-6 py-4
-              rounded-2xl
-              shadow-xl
-              active:scale-95
-              transition-all
-              flex-1
-            `}
+            className={`${hasGivenFeedback ? 'bg-gray-600 cursor-not-allowed' : 'bg-green-500 hover:bg-green-600'} text-white p-4 rounded-2xl shadow-xl active:scale-95 transition-all`}
+            aria-label="喜欢"
           >
             <ThumbsUp size={28} strokeWidth={2.5} />
-            <span className="text-lg font-bold">喜欢</span>
           </button>
 
           {/* 不喜欢按钮 */}
           <button
             onClick={() => handleFeedback('dislike')}
             disabled={hasGivenFeedback}
-            className={`
-              ${hasGivenFeedback ? 'bg-gray-600 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'}
-              text-white
-              flex items-center justify-center gap-2
-              px-6 py-4
-              rounded-2xl
-              shadow-xl
-              active:scale-95
-              transition-all
-              flex-1
-            `}
+            className={`${hasGivenFeedback ? 'bg-gray-600 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'} text-white p-4 rounded-2xl shadow-xl active:scale-95 transition-all`}
+            aria-label="不喜欢"
           >
             <ThumbsDown size={28} strokeWidth={2.5} />
-            <span className="text-lg font-bold">不喜欢</span>
           </button>
+
+          {/* 暂停/继续按钮 */}
+          <button
+            onClick={togglePause}
+            className={`${isPaused ? 'bg-green-600 hover:bg-green-700' : 'bg-yellow-500 hover:bg-yellow-600'} text-white p-4 rounded-2xl shadow-xl active:scale-95 transition-all`}
+            aria-label={isPaused ? '继续播放' : '暂停'}
+          >
+            {isPaused ? <Play size={28} strokeWidth={2.5} /> : <Pause size={28} strokeWidth={2.5} />}
+          </button>
+
+          {/* 声音切换按钮 - 仅视频时显示 */}
+          {currentMedia.media_type === 'video' && (
+            <button
+              onClick={toggleMute}
+              className={`${isMuted ? 'bg-orange-500 hover:bg-orange-600' : 'bg-purple-600 hover:bg-purple-700'} text-white p-4 rounded-2xl shadow-xl active:scale-95 transition-all`}
+              aria-label={isMuted ? '开启声音' : '静音'}
+            >
+              {isMuted ? <VolumeX size={28} strokeWidth={2.5} /> : <Volume2 size={28} strokeWidth={2.5} />}
+            </button>
+          )}
 
           {/* 显示全部按钮 */}
           {recommendedMedia.length > 1 && (

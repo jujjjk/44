@@ -1614,75 +1614,102 @@ def get_family_users(family_id):
 @app.route('/api/family/media', methods=['POST'])
 def upload_media():
     """家属端上传媒体文件"""
-    # 检查是否有文件
-    if 'file' not in request.files:
-        return jsonify({'error': '没有上传文件'}), 400
+    try:
+        print(f"[上传] 收到上传请求")
+        print(f"[上传] request.files keys: {list(request.files.keys())}")
+        print(f"[上传] request.form keys: {list(request.form.keys())}")
 
-    file = request.files['file']
-    if file.filename == '':
-        return jsonify({'error': '文件名为空'}), 400
+        # 检查是否有文件
+        if 'file' not in request.files:
+            print("[上传] 错误: 没有上传文件")
+            return jsonify({'error': '没有上传文件'}), 400
 
-    if not allowed_file(file.filename):
-        return jsonify({'error': '不支持的文件类型'}), 400
+        file = request.files['file']
+        print(f"[上传] 文件名: {file.filename}")
 
-    # 获取其他表单数据
-    family_id = request.form.get('family_id')
-    title = request.form.get('title')
-    description = request.form.get('description', '')
-    uploaded_by = request.form.get('uploaded_by')
+        if file.filename == '':
+            print("[上传] 错误: 文件名为空")
+            return jsonify({'error': '文件名为空'}), 400
 
-    if not family_id or not title:
-        return jsonify({'error': '缺少必需字段'}), 400
+        if not allowed_file(file.filename):
+            print(f"[上传] 错误: 不支持的文件类型 - {file.filename}")
+            return jsonify({'error': '不支持的文件类型'}), 400
 
-    # 保存文件
-    filename = secure_filename(file.filename)
-    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
-    unique_filename = f"{timestamp}_{filename}"
-    file_path = os.path.join(app.config['UPLOAD_FOLDER'], unique_filename)
-    file.save(file_path)
+        # 获取其他表单数据
+        family_id = request.form.get('family_id')
+        title = request.form.get('title')
+        description = request.form.get('description', '')
+        uploaded_by = request.form.get('uploaded_by')
 
-    # 判断媒体类型
-    ext = filename.rsplit('.', 1)[1].lower()
-    media_type = 'video' if ext in {'mp4', 'mov', 'avi'} else 'photo'
+        print(f"[上传] family_id: {family_id}, title: {title}")
 
-    # 获取文件大小
-    file_size = os.path.getsize(file_path)
+        if not family_id or not title:
+            print("[上传] 错误: 缺少必需字段")
+            return jsonify({'error': '缺少必需字段'}), 400
 
-    # 生成缩略图
-    thumbnail_path = None
-    if media_type == 'video':
-        thumbnail_path = generate_video_thumbnail(file_path, unique_filename)
-    elif media_type == 'photo':
-        thumbnail_path = generate_photo_thumbnail(file_path, unique_filename)
+        # 保存文件
+        # secure_filename 会过滤中文字符，所以只保留扩展名，使用时间戳作为文件名
+        original_filename = file.filename
+        ext = original_filename.rsplit('.', 1)[1].lower() if '.' in original_filename else ''
+        timestamp = datetime.now().strftime('%Y%m%d%H%M%S%f')
+        unique_filename = f"{timestamp}.{ext}" if ext else timestamp
+        file_path = os.path.join(app.config['UPLOAD_FOLDER'], unique_filename)
 
-    # 插入数据库
-    conn = get_db()
-    cursor = conn.cursor()
+        print(f"[上传] 保存路径: {file_path}")
+        file.save(file_path)
+        print(f"[上传] 文件保存成功")
 
-    cursor.execute('''
-        INSERT INTO media (
-            family_id, media_type, title, description,
-            file_path, file_size, thumbnail_path, uploaded_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ''', (family_id, media_type, title, description, file_path, file_size, thumbnail_path, uploaded_by))
+        # 判断媒体类型
+        media_type = 'video' if ext in {'mp4', 'mov', 'avi'} else 'photo'
 
-    media_id = cursor.lastrowid
+        # 获取文件大小
+        file_size = os.path.getsize(file_path)
 
-    # 创建默认触发策略
-    cursor.execute('''
-        INSERT INTO media_policies (media_id, time_windows, moods, occasions, cooldown, priority)
-        VALUES (?, ?, ?, ?, ?, ?)
-    ''', (media_id, '[]', '[]', '[]', 60, 5))
+        # 生成缩略图
+        thumbnail_path = None
+        if media_type == 'video':
+            thumbnail_path = generate_video_thumbnail(file_path, unique_filename)
+        elif media_type == 'photo':
+            thumbnail_path = generate_photo_thumbnail(file_path, unique_filename)
 
-    conn.commit()
-    conn.close()
+        print(f"[上传] 缩略图路径: {thumbnail_path}")
 
-    return jsonify({
-        'success': True,
-        'media_id': media_id,
-        'file_path': file_path,
-        'media_type': media_type
-    }), 201
+        # 插入数据库
+        conn = get_db()
+        cursor = conn.cursor()
+
+        cursor.execute('''
+            INSERT INTO media (
+                family_id, media_type, title, description,
+                file_path, file_size, thumbnail_path, uploaded_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (family_id, media_type, title, description, file_path, file_size, thumbnail_path, uploaded_by))
+
+        media_id = cursor.lastrowid
+
+        # 创建默认触发策略
+        cursor.execute('''
+            INSERT INTO media_policies (media_id, time_windows, moods, occasions, cooldown, priority)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', (media_id, '[]', '[]', '[]', 60, 5))
+
+        conn.commit()
+        conn.close()
+
+        print(f"[上传] 上传成功, media_id: {media_id}")
+
+        return jsonify({
+            'success': True,
+            'media_id': media_id,
+            'file_path': file_path,
+            'media_type': media_type
+        }), 201
+
+    except Exception as e:
+        print(f"[上传] 异常: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': f'上传失败: {str(e)}'}), 500
 
 @app.route('/api/family/media', methods=['GET'])
 def get_family_media():
