@@ -20,7 +20,7 @@ KinEcho 是一个为老年人（含失能/失智）设计的智能陪伴系统�
 
   - 可集成视觉安全监测模块
   
-    ![image-20251124205617199](README\image-20251124205617199.png![](C:\Users\Lenovo\AppData\Roaming\Typora\typora-user-images\image-20251124205620118.png)
+    ![image-20251124205617199](./README/image-20251124205617199.png)
   
 - **家属端**（护理端）：在 **手机浏览器**上使用（H5 应用）
   
@@ -30,7 +30,7 @@ KinEcho 是一个为老年人（含失能/失智）设计的智能陪伴系统�
   
   - 支持触摸交互
   
-    ![ScreenShot_2025-11-24_205926_862](README\ScreenShot_2025-11-24_205926_862.png)
+    ![ScreenShot_2025-11-24_205926_862](./README/ScreenShot_2025-11-24_205926_862.png)
 
 ## 系统架构
 
@@ -787,7 +787,7 @@ pip install -r requirements.txt
 
 > 📷 **微信群二维码：** `README/wechat-group.jpg`
 >
-> ![wechat-group](D:\Projects\KinEcho\README\wechat-group.jpg)
+> ![wechat-group](./README/wechat-group.jpg)
 
 ### 商务合作
 
