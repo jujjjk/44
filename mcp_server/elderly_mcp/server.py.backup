@@ -1,0 +1,1000 @@
+#!/usr/bin/env python3
+"""
+KinEcho 老人端 MCP Server
+为老人端提供日程管理、情绪记录、媒体展示、家属联系等功能的 MCP 工具
+"""
+
+import os
+import sys
+import json
+import sqlite3
+import datetime
+import logging
+import requests
+from typing import Any, Dict, List, Optional
+
+# 添加项目根目录到Python路径
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, project_root)
+
+try:
+    from mcp.server import Server
+    from mcp.types import Resource, Tool, TextContent, ImageContent, EmbeddedResource
+    import mcp.server.stdio
+    from pydantic import AnyUrl
+except ImportError:
+    print("MCP库未安装，请运行: pip install mcp")
+    sys.exit(1)
+
+# 配置日志
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger("elderly_mcp")
+
+# 数据库文件路径
+DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'server', 'kinecho.db')
+
+# KinEcho API 地址
+API_BASE_URL = os.getenv('KINECHO_API_URL', 'http://127.0.0.1:5000')
+
+# 默认的 family_id (因为是一对一关系，使用固定值)
+DEFAULT_FAMILY_ID = os.getenv('KINECHO_FAMILY_ID', 'family_001')
+
+class ElderlyMCPManager:
+    """老人端MCP管理核心类"""
+
+    def __init__(self):
+        self.current_toast_schedule = None  # 当前弹窗的日程
+        self.api_base_url = API_BASE_URL
+        self.family_id = DEFAULT_FAMILY_ID  # 一对一关系，使用固定的 family_id
+        self.init_database()
+
+    def init_database(self):
+        """初始化数据库连接"""
+        if not os.path.exists(DB_PATH):
+            logger.warning(f"数据库文件不存在: {DB_PATH}")
+        else:
+            logger.info(f"数据库已连接: {DB_PATH}")
+
+    def get_db(self):
+        """获取数据库连接"""
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row  # 返回字典格式
+        return conn
+
+    # ==================== 联系家属功能 ====================
+
+    def contact_family(self, message: str, is_emergency: bool = False,
+                      location: Optional[str] = None) -> Dict[str, Any]:
+        """
+        联系家属（紧急或非紧急）- 直接通过API调用
+
+        Args:
+            message: 联系内容
+            is_emergency: 是否为紧急联系
+            location: 当前位置（可选）
+        """
+        try:
+            alert_type = 'sos_emergency' if is_emergency else 'contact_family'
+            level = 'high' if is_emergency else 'medium'
+            title = '紧急联系请求' if is_emergency else '老人想联系您'
+
+            metadata = {}
+            if location:
+                metadata['location'] = location
+
+            # 调用服务端API
+            url = f"{self.api_base_url}/api/family/alerts"
+            payload = {
+                "family_id": self.family_id,
+                "alert_type": alert_type,
+                "level": level,
+                "title": title,
+                "message": message,
+                "metadata": json.dumps(metadata) if metadata else None,
+                "source": "elderly"
+            }
+
+            response = requests.post(url, json=payload, timeout=10)
+
+            if response.status_code in [200, 201]:
+                result = response.json()
+                logger.info(f"{'紧急' if is_emergency else ''}联系家属成功")
+                return {
+                    "success": True,
+                    "message": f"已发送{'紧急' if is_emergency else ''}联系请求给家属",
+                    "timestamp": datetime.datetime.now().isoformat()
+                }
+            else:
+                logger.error(f"API调用失败: {response.status_code} - {response.text}")
+                return {"success": False, "message": f"服务端返回错误: {response.status_code}"}
+
+        except Exception as e:
+            logger.error(f"联系家属失败: {e}")
+            return {"success": False, "message": f"联系家属失败: {str(e)}"}
+
+    # ==================== 情绪记录功能 ====================
+
+    def record_emotion(self, mood_type: str, mood_score: int = 5,
+                      note: Optional[str] = None, trigger_event: Optional[str] = None) -> Dict[str, Any]:
+        """
+        记录老人当前情绪 - 直接通过API调用
+
+        Args:
+            mood_type: 情绪类型 (happy/calm/sad/anxious/angry/tired)
+            mood_score: 情绪分数 1-10
+            note: 备注说明
+            trigger_event: 触发事件
+        """
+        try:
+            # 验证情绪类型
+            valid_moods = ['happy', 'calm', 'sad', 'anxious', 'angry', 'tired']
+            if mood_type not in valid_moods:
+                return {
+                    "success": False,
+                    "message": f"无效的情绪类型，必须是以下之一: {', '.join(valid_moods)}"
+                }
+
+            # 验证分数范围
+            if not 1 <= mood_score <= 10:
+                return {"success": False, "message": "情绪分数必须在1-10之间"}
+
+            # 调用服务端API
+            url = f"{self.api_base_url}/api/elderly/moods"
+            payload = {
+                "family_id": self.family_id,
+                "mood_type": mood_type,
+                "mood_score": mood_score,
+                "note": note or "",
+                "source": "manual",
+                "trigger_event": trigger_event or ""
+            }
+
+            response = requests.post(url, json=payload, timeout=10)
+
+            if response.status_code in [200, 201]:
+                result = response.json()
+                logger.info(f"情绪记录成功: type={mood_type}, score={mood_score}")
+                return {
+                    "success": True,
+                    "message": "情绪记录成功",
+                    "mood_type_cn": self._mood_type_to_chinese(mood_type),
+                    "timestamp": datetime.datetime.now().isoformat()
+                }
+            else:
+                logger.error(f"API调用失败: {response.status_code} - {response.text}")
+                return {"success": False, "message": f"服务端返回错误: {response.status_code}"}
+
+        except Exception as e:
+            logger.error(f"记录情绪失败: {e}")
+            return {"success": False, "message": f"记录情绪失败: {str(e)}"}
+
+    def get_current_emotion(self, limit: int = 1) -> Dict[str, Any]:
+        """
+        获取最近的情绪记录 - 通过API调用
+
+        Args:
+            limit: 返回记录数量，默认1（最新的）
+        """
+        try:
+            # 调用服务端API
+            url = f"{self.api_base_url}/api/elderly/moods"
+            params = {
+                "family_id": self.family_id,
+                "limit": limit
+            }
+
+            response = requests.get(url, params=params, timeout=10)
+
+            if response.status_code == 200:
+                result = response.json()
+                records = result.get('records', [])
+
+                # 添加中文描述
+                for record in records:
+                    record['mood_type_cn'] = self._mood_type_to_chinese(record.get('mood_type', ''))
+
+                return {
+                    "success": True,
+                    "message": f"找到 {len(records)} 条情绪记录",
+                    "records": records
+                }
+            else:
+                logger.error(f"API调用失败: {response.status_code}")
+                return {"success": False, "message": f"服务端返回错误: {response.status_code}"}
+
+        except Exception as e:
+            logger.error(f"获取情绪记录失败: {e}")
+            return {"success": False, "message": f"获取情绪记录失败: {str(e)}"}
+
+    def _mood_type_to_chinese(self, mood_type: str) -> str:
+        """情绪类型转中文"""
+        mood_map = {
+            'happy': '开心',
+            'calm': '平静',
+            'sad': '难过',
+            'anxious': '焦虑',
+            'angry': '生气',
+            'tired': '疲惫'
+        }
+        return mood_map.get(mood_type, mood_type)
+
+    # ==================== 媒体展示功能 ====================
+
+    def display_media(self, media_id: int, elderly_id: int,
+                     triggered_by: str = 'manual') -> Dict[str, Any]:
+        """
+        展示媒体（照片或视频）给老人
+
+        Args:
+            media_id: 媒体ID
+            elderly_id: 老人用户ID
+            triggered_by: 触发方式 (manual/auto/mood)
+        """
+        try:
+            conn = self.get_db()
+            cursor = conn.cursor()
+
+            # 获取媒体信息
+            cursor.execute('''
+                SELECT m.*, GROUP_CONCAT(mt.tag, ', ') as tags
+                FROM media m
+                LEFT JOIN media_tags mt ON m.id = mt.media_id
+                WHERE m.id = ? AND m.is_active = 1
+                GROUP BY m.id
+            ''', (media_id,))
+
+            media = cursor.fetchone()
+
+            if not media:
+                conn.close()
+                return {"success": False, "message": "媒体不存在或已被禁用"}
+
+            media_dict = dict(media)
+
+            # 记录播放历史
+            cursor.execute('''
+                INSERT INTO media_play_history (
+                    media_id, elderly_id, played_at, triggered_by
+                ) VALUES (?, ?, ?, ?)
+            ''', (media_id, elderly_id, datetime.datetime.now(), triggered_by))
+
+            # 更新媒体策略的播放次数和最后播放时间
+            cursor.execute('''
+                UPDATE media_policies
+                SET play_count = play_count + 1,
+                    last_played_at = ?
+                WHERE media_id = ?
+            ''', (datetime.datetime.now(), media_id))
+
+            # 创建媒体展示事件（通知老人端界面）
+            cursor.execute('''
+                INSERT INTO family_alerts (
+                    family_id, elderly_id, alert_type, level, title, message,
+                    metadata, source, handled, read
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                media_dict['family_id'], elderly_id, 'media_display', 'low',
+                f"播放{media_dict['media_type']}: {media_dict['title']}",
+                media_dict.get('description', ''),
+                json.dumps({
+                    'media_id': media_id,
+                    'media_type': media_dict['media_type'],
+                    'file_path': media_dict['file_path'],
+                    'thumbnail_path': media_dict.get('thumbnail_path'),
+                    'duration': media_dict.get('duration'),
+                    'tags': media_dict.get('tags')
+                }),
+                'system', 0, 0
+            ))
+
+            conn.commit()
+            conn.close()
+
+            logger.info(f"展示媒体成功: media_id={media_id}, type={media_dict['media_type']}")
+
+            return {
+                "success": True,
+                "message": f"正在播放{media_dict['media_type']}: {media_dict['title']}",
+                "media": media_dict
+            }
+
+        except Exception as e:
+            logger.error(f"展示媒体失败: {e}")
+            return {"success": False, "message": f"展示媒体失败: {str(e)}"}
+
+    def get_media_list(self, family_id: str, tags: Optional[List[str]] = None,
+                      media_type: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
+        """
+        获取媒体列表（文字描述）
+
+        Args:
+            family_id: 家庭组ID
+            tags: 标签过滤（可选）
+            media_type: 媒体类型过滤 (photo/video)
+            limit: 返回数量限制
+        """
+        try:
+            conn = self.get_db()
+            cursor = conn.cursor()
+
+            # 构建查询
+            query = '''
+                SELECT m.id, m.media_type, m.title, m.description, m.file_size,
+                       m.duration, m.created_at, GROUP_CONCAT(mt.tag, ', ') as tags
+                FROM media m
+                LEFT JOIN media_tags mt ON m.id = mt.media_id
+                WHERE m.family_id = ? AND m.is_active = 1
+            '''
+            params = [family_id]
+
+            if media_type:
+                query += ' AND m.media_type = ?'
+                params.append(media_type)
+
+            query += ' GROUP BY m.id'
+
+            # 标签过滤（如果提供）
+            if tags:
+                tag_conditions = ' OR '.join(['mt.tag = ?'] * len(tags))
+                query = query.replace('WHERE', f'WHERE ({tag_conditions}) AND ')
+                params = tags + params
+
+            query += ' ORDER BY m.created_at DESC LIMIT ?'
+            params.append(limit)
+
+            cursor.execute(query, params)
+
+            media_list = [dict(row) for row in cursor.fetchall()]
+            conn.close()
+
+            # 格式化文字描述
+            formatted_list = []
+            for media in media_list:
+                desc = f"ID:{media['id']} - {media['title']}"
+                if media['description']:
+                    desc += f" ({media['description']})"
+                if media['tags']:
+                    desc += f" [标签: {media['tags']}]"
+                if media['media_type'] == 'video' and media['duration']:
+                    desc += f" [时长: {media['duration']}秒]"
+                formatted_list.append(desc)
+
+            return {
+                "success": True,
+                "message": f"找到 {len(media_list)} 个媒体",
+                "media_list": media_list,
+                "formatted_descriptions": formatted_list
+            }
+
+        except Exception as e:
+            logger.error(f"获取媒体列表失败: {e}")
+            return {"success": False, "message": f"获取媒体列表失败: {str(e)}"}
+
+    def get_media_by_tags(self, family_id: str, tags: List[str]) -> Dict[str, Any]:
+        """
+        根据标签获取媒体
+
+        Args:
+            family_id: 家庭组ID
+            tags: 标签列表
+        """
+        return self.get_media_list(family_id, tags=tags)
+
+    # ==================== 日程管理功能 ====================
+
+    def get_schedules_by_type(self, family_id: str, schedule_type: Optional[str] = None,
+                             status: str = 'pending', limit: int = 20) -> Dict[str, Any]:
+        """
+        获取不同类型的日程
+
+        Args:
+            family_id: 家庭组ID
+            schedule_type: 日程类型 (medication/exercise/meal/checkup等)，None表示所有
+            status: 状态 (pending/completed/skipped/missed)
+            limit: 返回数量限制
+        """
+        try:
+            conn = self.get_db()
+            cursor = conn.cursor()
+
+            query = '''
+                SELECT s.*, u.name as creator_name
+                FROM schedules s
+                LEFT JOIN users u ON s.created_by = u.id
+                WHERE s.family_id = ? AND s.is_active = 1 AND s.status = ?
+            '''
+            params = [family_id, status]
+
+            if schedule_type:
+                query += ' AND s.schedule_type = ?'
+                params.append(schedule_type)
+
+            query += ' ORDER BY s.schedule_time ASC LIMIT ?'
+            params.append(limit)
+
+            cursor.execute(query, params)
+
+            schedules = [dict(row) for row in cursor.fetchall()]
+            conn.close()
+
+            return {
+                "success": True,
+                "message": f"找到 {len(schedules)} 个日程",
+                "schedules": schedules
+            }
+
+        except Exception as e:
+            logger.error(f"获取日程失败: {e}")
+            return {"success": False, "message": f"获取日程失败: {str(e)}"}
+
+    def get_current_toast_schedule(self, elderly_id: int) -> Dict[str, Any]:
+        """
+        获取当前弹窗的日程（通过轮询 family_alerts 表中的日程提醒）
+
+        Args:
+            elderly_id: 老人用户ID
+        """
+        try:
+            conn = self.get_db()
+            cursor = conn.cursor()
+
+            # 查找最新的未处理的日程提醒
+            cursor.execute('''
+                SELECT a.*, s.*
+                FROM family_alerts a
+                LEFT JOIN schedules s ON a.metadata LIKE '%"schedule_id":' || s.id || '%'
+                WHERE a.elderly_id = ? AND a.alert_type = 'medication'
+                      AND a.handled = 0 AND a.is_active = 1
+                ORDER BY a.created_at DESC
+                LIMIT 1
+            ''', (elderly_id,))
+
+            toast = cursor.fetchone()
+            conn.close()
+
+            if not toast:
+                return {
+                    "success": True,
+                    "message": "当前没有弹窗日程",
+                    "has_toast": False,
+                    "toast": None
+                }
+
+            toast_dict = dict(toast)
+            self.current_toast_schedule = toast_dict
+
+            return {
+                "success": True,
+                "message": "找到当前弹窗日程",
+                "has_toast": True,
+                "toast": toast_dict
+            }
+
+        except Exception as e:
+            logger.error(f"获取弹窗日程失败: {e}")
+            return {"success": False, "message": f"获取弹窗日程失败: {str(e)}"}
+
+    def mark_toast_schedule(self, alert_id: int, action: str,
+                           delay_minutes: int = 0) -> Dict[str, Any]:
+        """
+        标记当前弹窗的日程
+
+        Args:
+            alert_id: 告警ID
+            action: 操作类型 (ignore/complete/delay)
+            delay_minutes: 延迟分钟数（仅当action=delay时有效）
+        """
+        try:
+            if action not in ['ignore', 'complete', 'delay']:
+                return {"success": False, "message": "无效的操作类型，必须是 ignore/complete/delay"}
+
+            conn = self.get_db()
+            cursor = conn.cursor()
+
+            # 获取告警信息
+            cursor.execute('SELECT * FROM family_alerts WHERE id = ?', (alert_id,))
+            alert = cursor.fetchone()
+
+            if not alert:
+                conn.close()
+                return {"success": False, "message": "告警不存在"}
+
+            alert_dict = dict(alert)
+
+            if action == 'ignore':
+                # 标记为已处理，忽略
+                cursor.execute('''
+                    UPDATE family_alerts
+                    SET handled = 1, handled_at = ?, reply_message = '老人已忽略'
+                    WHERE id = ?
+                ''', (datetime.datetime.now(), alert_id))
+
+                # 更新对应日程状态为 skipped
+                if alert_dict.get('metadata'):
+                    try:
+                        metadata = json.loads(alert_dict['metadata'])
+                        if 'schedule_id' in metadata:
+                            cursor.execute('''
+                                UPDATE schedules
+                                SET status = 'skipped', updated_at = ?
+                                WHERE id = ?
+                            ''', (datetime.datetime.now(), metadata['schedule_id']))
+                    except:
+                        pass
+
+                message = "日程已忽略"
+
+            elif action == 'complete':
+                # 标记为已完成
+                cursor.execute('''
+                    UPDATE family_alerts
+                    SET handled = 1, handled_at = ?, reply_message = '老人已完成'
+                    WHERE id = ?
+                ''', (datetime.datetime.now(), alert_id))
+
+                # 更新对应日程状态为 completed
+                if alert_dict.get('metadata'):
+                    try:
+                        metadata = json.loads(alert_dict['metadata'])
+                        if 'schedule_id' in metadata:
+                            cursor.execute('''
+                                UPDATE schedules
+                                SET status = 'completed', completed_at = ?, updated_at = ?
+                                WHERE id = ?
+                            ''', (datetime.datetime.now(), datetime.datetime.now(), metadata['schedule_id']))
+                    except:
+                        pass
+
+                message = "日程已完成"
+
+            else:  # delay
+                if delay_minutes <= 0:
+                    conn.close()
+                    return {"success": False, "message": "延迟时间必须大于0"}
+
+                # 标记当前告警为已处理
+                cursor.execute('''
+                    UPDATE family_alerts
+                    SET handled = 1, handled_at = ?, reply_message = ?
+                    WHERE id = ?
+                ''', (datetime.datetime.now(), f'老人延迟{delay_minutes}分钟', alert_id))
+
+                # 创建新的延迟提醒
+                new_time = datetime.datetime.now() + datetime.timedelta(minutes=delay_minutes)
+
+                cursor.execute('''
+                    INSERT INTO family_alerts (
+                        family_id, elderly_id, alert_type, level, title, message,
+                        metadata, source, handled, read
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (
+                    alert_dict['family_id'], alert_dict['elderly_id'],
+                    alert_dict['alert_type'], alert_dict['level'],
+                    f"{alert_dict['title']} (延迟提醒)",
+                    alert_dict['message'],
+                    alert_dict['metadata'],
+                    'system', 0, 0
+                ))
+
+                message = f"日程已延迟 {delay_minutes} 分钟"
+
+            conn.commit()
+            conn.close()
+
+            logger.info(f"标记日程成功: alert_id={alert_id}, action={action}")
+
+            return {
+                "success": True,
+                "message": message,
+                "action": action,
+                "timestamp": datetime.datetime.now().isoformat()
+            }
+
+        except Exception as e:
+            logger.error(f"标记日程失败: {e}")
+            return {"success": False, "message": f"标记日程失败: {str(e)}"}
+
+# 全局管理器实例
+elderly_manager = ElderlyMCPManager()
+
+# 创建MCP服务器
+server = Server("kinecho-elderly")
+
+@server.list_tools()
+async def handle_list_tools() -> List[Tool]:
+    """返回可用工具列表"""
+    return [
+        # ==================== 辅助查询工具 ====================
+        Tool(
+            name="get_user_info",
+            description="获取系统中可用的用户信息。在使用其他工具前，建议先调用此工具获取正确的elderly_id和family_id。",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+
+        # ==================== 联系家属工具 ====================
+        Tool(
+            name="contact_family_emergency",
+            description="紧急联系家属 - 用于紧急情况（如跌倒、身体不适等）。会在家属端生成高优先级告警。",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "family_id": {
+                        "type": "string",
+                        "description": "家庭组ID（通常为'family_001'，请确保使用实际存在的ID）"
+                    },
+                    "elderly_id": {
+                        "type": "integer",
+                        "description": "老人用户ID（通常为1，请从users表确认）"
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "紧急情况描述"
+                    },
+                    "location": {
+                        "type": "string",
+                        "description": "当前位置（可选）"
+                    }
+                },
+                "required": ["family_id", "elderly_id", "message"]
+            }
+        ),
+        Tool(
+            name="contact_family",
+            description="联系家属 - 用于非紧急情况（如想念家人、需要帮助等）。会在家属端生成普通告警。",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "family_id": {
+                        "type": "string",
+                        "description": "家庭组ID（通常为'family_001'，请确保使用实际存在的ID）"
+                    },
+                    "elderly_id": {
+                        "type": "integer",
+                        "description": "老人用户ID（通常为1，请从users表确认）"
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "想对家人说的话"
+                    }
+                },
+                "required": ["family_id", "elderly_id", "message"]
+            }
+        ),
+
+        # ==================== 情绪记录工具 ====================
+        Tool(
+            name="record_emotion",
+            description="记录当前情绪状态。注意：请先调用get_current_emotion确认elderly_id和family_id，确保使用正确的ID（通常elderly_id=1, family_id='family_001'）。只有负面情绪（sad/anxious/angry或分数<=3）会发送告警给家属，所有情绪记录都会存储在mood_records表中供家属端查询。",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "family_id": {
+                        "type": "string",
+                        "description": "家庭组ID（重要：请使用实际存在的family_id，可从数据库查询或使用'family_001'）"
+                    },
+                    "elderly_id": {
+                        "type": "integer",
+                        "description": "老人用户ID（重要：请使用实际存在的elderly_id，通常为1，可从users表查询）"
+                    },
+                    "mood_type": {
+                        "type": "string",
+                        "enum": ["happy", "calm", "sad", "anxious", "angry", "tired"],
+                        "description": "情绪类型: happy(开心), calm(平静), sad(难过), anxious(焦虑), angry(生气), tired(疲惫)"
+                    },
+                    "mood_score": {
+                        "type": "integer",
+                        "description": "情绪分数 1-10，数字越大越积极",
+                        "minimum": 1,
+                        "maximum": 10,
+                        "default": 5
+                    },
+                    "note": {
+                        "type": "string",
+                        "description": "备注说明（可选）"
+                    },
+                    "trigger_event": {
+                        "type": "string",
+                        "description": "触发事件（可选），如'看了家人照片'、'完成了散步'"
+                    }
+                },
+                "required": ["family_id", "elderly_id", "mood_type"]
+            }
+        ),
+        Tool(
+            name="get_current_emotion",
+            description="获取最近的情绪记录。建议在调用record_emotion前先调用此工具，从返回结果中获取正确的elderly_id和family_id。",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "elderly_id": {
+                        "type": "integer",
+                        "description": "老人用户ID（通常为1，可通过查询users表获取）"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "返回记录数量，默认1（最新的）",
+                        "default": 1,
+                        "minimum": 1,
+                        "maximum": 10
+                    }
+                },
+                "required": ["elderly_id"]
+            }
+        ),
+
+        # ==================== 媒体展示工具 ====================
+        Tool(
+            name="display_media",
+            description="展示照片或视频给老人",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "media_id": {
+                        "type": "integer",
+                        "description": "媒体ID"
+                    },
+                    "elderly_id": {
+                        "type": "integer",
+                        "description": "老人用户ID"
+                    },
+                    "triggered_by": {
+                        "type": "string",
+                        "enum": ["manual", "auto", "mood"],
+                        "description": "触发方式: manual(手动), auto(自动), mood(情绪触发)",
+                        "default": "manual"
+                    }
+                },
+                "required": ["media_id", "elderly_id"]
+            }
+        ),
+        Tool(
+            name="get_all_media",
+            description="获取所有媒体的文字描述列表",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "family_id": {
+                        "type": "string",
+                        "description": "家庭组ID"
+                    },
+                    "media_type": {
+                        "type": "string",
+                        "enum": ["photo", "video"],
+                        "description": "媒体类型筛选（可选）"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "返回数量限制",
+                        "default": 20,
+                        "minimum": 1,
+                        "maximum": 100
+                    }
+                },
+                "required": ["family_id"]
+            }
+        ),
+        Tool(
+            name="get_media_by_tags",
+            description="根据标签获取媒体的文字描述",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "family_id": {
+                        "type": "string",
+                        "description": "家庭组ID"
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "标签列表，如 ['孙女小米', '生日']"
+                    }
+                },
+                "required": ["family_id", "tags"]
+            }
+        ),
+
+        # ==================== 日程管理工具 ====================
+        Tool(
+            name="get_schedules",
+            description="获取不同类型的日程",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "family_id": {
+                        "type": "string",
+                        "description": "家庭组ID"
+                    },
+                    "schedule_type": {
+                        "type": "string",
+                        "enum": ["medication", "exercise", "meal", "checkup", "other"],
+                        "description": "日程类型: medication(用药), exercise(运动), meal(饮食), checkup(检查), other(其他)。不提供则返回所有类型"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": ["pending", "completed", "skipped", "missed"],
+                        "description": "日程状态",
+                        "default": "pending"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "返回数量限制",
+                        "default": 20,
+                        "minimum": 1,
+                        "maximum": 100
+                    }
+                },
+                "required": ["family_id"]
+            }
+        ),
+        Tool(
+            name="get_current_toast_schedule",
+            description="获取当前弹窗提醒的日程",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "elderly_id": {
+                        "type": "integer",
+                        "description": "老人用户ID"
+                    }
+                },
+                "required": ["elderly_id"]
+            }
+        ),
+        Tool(
+            name="mark_toast_schedule",
+            description="给当前弹窗的日程标记操作（忽略、完成、延迟）",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "alert_id": {
+                        "type": "integer",
+                        "description": "告警ID（从get_current_toast_schedule获取）"
+                    },
+                    "action": {
+                        "type": "string",
+                        "enum": ["ignore", "complete", "delay"],
+                        "description": "操作类型: ignore(忽略), complete(完成), delay(延迟)"
+                    },
+                    "delay_minutes": {
+                        "type": "integer",
+                        "description": "延迟分钟数（仅当action=delay时需要）",
+                        "minimum": 1,
+                        "maximum": 1440
+                    }
+                },
+                "required": ["alert_id", "action"]
+            }
+        )
+    ]
+
+@server.call_tool()
+async def handle_call_tool(name: str, arguments: Dict[str, Any]) -> List[TextContent]:
+    """处理工具调用"""
+
+    # ==================== 辅助查询 ====================
+    if name == "get_user_info":
+        result = elderly_manager.get_user_info()
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    # ==================== 联系家属 ====================
+    elif name == "contact_family_emergency":
+        metadata = {}
+        if 'location' in arguments:
+            metadata['location'] = arguments['location']
+
+        result = elderly_manager.contact_family(
+            family_id=arguments["family_id"],
+            elderly_id=arguments["elderly_id"],
+            message=arguments["message"],
+            is_emergency=True,
+            metadata=metadata
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    elif name == "contact_family":
+        result = elderly_manager.contact_family(
+            family_id=arguments["family_id"],
+            elderly_id=arguments["elderly_id"],
+            message=arguments["message"],
+            is_emergency=False
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    # ==================== 情绪记录 ====================
+    elif name == "record_emotion":
+        result = elderly_manager.record_emotion(
+            family_id=arguments["family_id"],
+            elderly_id=arguments["elderly_id"],
+            mood_type=arguments["mood_type"],
+            mood_score=arguments.get("mood_score", 5),
+            note=arguments.get("note"),
+            trigger_event=arguments.get("trigger_event")
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    elif name == "get_current_emotion":
+        result = elderly_manager.get_current_emotion(
+            elderly_id=arguments["elderly_id"],
+            limit=arguments.get("limit", 1)
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    # ==================== 媒体展示 ====================
+    elif name == "display_media":
+        result = elderly_manager.display_media(
+            media_id=arguments["media_id"],
+            elderly_id=arguments["elderly_id"],
+            triggered_by=arguments.get("triggered_by", "manual")
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    elif name == "get_all_media":
+        result = elderly_manager.get_media_list(
+            family_id=arguments["family_id"],
+            media_type=arguments.get("media_type"),
+            limit=arguments.get("limit", 20)
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    elif name == "get_media_by_tags":
+        result = elderly_manager.get_media_by_tags(
+            family_id=arguments["family_id"],
+            tags=arguments["tags"]
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    # ==================== 日程管理 ====================
+    elif name == "get_schedules":
+        result = elderly_manager.get_schedules_by_type(
+            family_id=arguments["family_id"],
+            schedule_type=arguments.get("schedule_type"),
+            status=arguments.get("status", "pending"),
+            limit=arguments.get("limit", 20)
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    elif name == "get_current_toast_schedule":
+        result = elderly_manager.get_current_toast_schedule(
+            elderly_id=arguments["elderly_id"]
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    elif name == "mark_toast_schedule":
+        result = elderly_manager.mark_toast_schedule(
+            alert_id=arguments["alert_id"],
+            action=arguments["action"],
+            delay_minutes=arguments.get("delay_minutes", 0)
+        )
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False, indent=2))]
+
+    else:
+        return [TextContent(type="text", text=f"未知工具: {name}")]
+
+async def main():
+    """主函数"""
+    logger.info("KinEcho 老人端 MCP Server 启动中...")
+
+    try:
+        # 使用stdio传输运行服务器
+        async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
+            logger.info("MCP连接已建立")
+
+            # 使用服务器的标准初始化选项
+            init_opts = server.create_initialization_options()
+            await server.run(read_stream, write_stream, init_opts)
+    except KeyboardInterrupt:
+        logger.info("收到中断信号，正在关闭服务器...")
+    except Exception as e:
+        logger.error(f"MCP服务器运行错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+    finally:
+        logger.info("MCP服务器已关闭")
+
+if __name__ == "__main__":
+    import asyncio
+    asyncio.run(main())
