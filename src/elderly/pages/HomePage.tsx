@@ -175,9 +175,9 @@ export const HomePage: React.FC = () => {
   const loadRecommendedMedia = async () => {
     try {
       setLoadingMedia(true);
-      const media = await mediaService.getRecommendedMedia(familyId, elderlyId);
-      setRecommendedMedia(media);
-      console.log('加载到推荐媒体:', media.length, '个');
+      const response = await mediaService.getRecommendedMedia(familyId, elderlyId);
+      setRecommendedMedia(response.media);
+      console.log('加载到推荐媒体:', response.media.length, '个');
     } catch (error) {
       console.error('加载推荐媒体失败:', error);
     } finally {
@@ -626,7 +626,7 @@ export const HomePage: React.FC = () => {
             onWSStatusChange={setWSStatus}
             onLogMessage={setLogMessage}
             onIdleStateChange={handleIdleStateChange}
-            idleTimeout={30 * 1000} // 30秒用于测试，正式环境改为 5 * 60 * 1000
+            idleTimeout={10 * 60 * 1000} // 10分钟无互动后进入媒体播放
             resetIdleTrigger={resetIdleTrigger}
           />
         </div>

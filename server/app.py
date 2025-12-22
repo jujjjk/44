@@ -1912,14 +1912,18 @@ def delete_media(media_id):
 
 @app.route('/api/elderly/media/recommended', methods=['GET'])
 def get_recommended_media():
-    """获取推荐媒体（基于时段、心境、场合等策略）"""
+    """获取推荐媒体（基于时段、心境、场合、标签等策略）"""
     family_id = request.args.get('family_id')
     elderly_id = request.args.get('elderly_id')
     current_mood = request.args.get('mood', '')  # 当前心境
     occasion = request.args.get('occasion', '')  # 特殊场合
+    filter_tags = request.args.get('tags', '')  # 组合标签筛选，逗号分隔
 
     if not family_id:
         return jsonify({'error': '缺少family_id参数'}), 400
+
+    # 解析筛选标签
+    required_tags = [t.strip() for t in filter_tags.split(',') if t.strip()] if filter_tags else []
 
     conn = get_db()
     cursor = conn.cursor()
@@ -1949,6 +1953,8 @@ def get_recommended_media():
     ''', (family_id,))
 
     recommended = []
+    all_tags = set()  # 收集所有可用标签
+
     for row in cursor.fetchall():
         media_dict = dict(row)
 
@@ -1992,11 +1998,24 @@ def get_recommended_media():
         else:
             media_dict['tags'] = []
 
+        # 收集所有标签
+        for tag in media_dict['tags']:
+            all_tags.add(tag)
+
+        # 检查标签匹配（如果指定了筛选标签，必须全部包含）
+        if required_tags:
+            media_tags_set = set(media_dict['tags'])
+            if not all(tag in media_tags_set for tag in required_tags):
+                continue  # 不包含所有要求的标签，跳过
+
         recommended.append(media_dict)
 
     conn.close()
 
-    return jsonify({'media': recommended})
+    return jsonify({
+        'media': recommended,
+        'available_tags': sorted(list(all_tags))  # 返回所有可用标签供前端筛选
+    })
 
 @app.route('/api/elderly/media/<int:media_id>/play', methods=['POST'])
 def record_media_play(media_id):

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ThumbsUp, ThumbsDown, X, Grid3x3, Volume2, VolumeX, Pause, Play } from 'lucide-react';
+import { ThumbsUp, ThumbsDown, X, Grid3x3, Volume2, VolumeX, Pause, Play, Tag } from 'lucide-react';
 import * as mediaService from '../services/mediaService';
 import { MediaLibraryGrid } from './MediaLibraryGrid';
 
@@ -28,12 +28,15 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [showGrid, setShowGrid] = useState(false);
   const [isMuted, setIsMuted] = useState(true); // 默认静音以支持自动播放
   const [isPaused, setIsPaused] = useState(false); // 是否暂停自动切换
+  const [showTagFilter, setShowTagFilter] = useState(false); // 是否显示标签筛选
+  const [availableTags, setAvailableTags] = useState<string[]>([]); // 可用标签
+  const [selectedTags, setSelectedTags] = useState<string[]>([]); // 已选标签
   const videoRef = useRef<HTMLVideoElement>(null);
 
   // 加载推荐媒体
   useEffect(() => {
     loadRecommendedMedia();
-  }, [familyId, elderlyId, currentMood]);
+  }, [familyId, elderlyId, currentMood, selectedTags]);
 
   // 记录播放开始时间
   useEffect(() => {
@@ -46,21 +49,42 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const loadRecommendedMedia = async () => {
     try {
       setLoading(true);
-      const media = await mediaService.getRecommendedMedia(
+      const response = await mediaService.getRecommendedMedia(
         familyId,
         elderlyId,
-        currentMood
+        currentMood,
+        undefined,
+        selectedTags.length > 0 ? selectedTags : undefined
       );
-      setRecommendedMedia(media);
+      setRecommendedMedia(response.media);
+      // 只在首次加载时设置可用标签（避免筛选后标签列表变化）
+      if (availableTags.length === 0 && response.available_tags.length > 0) {
+        setAvailableTags(response.available_tags);
+      }
+      setCurrentIndex(0); // 重置到第一个
       // 如果有媒体，记录第一个的播放
-      if (media.length > 0) {
-        recordPlayStart(media[0].id);
+      if (response.media.length > 0) {
+        recordPlayStart(response.media[0].id);
       }
     } catch (error) {
       console.error('加载推荐媒体失败:', error);
     } finally {
       setLoading(false);
     }
+  };
+
+  // 切换标签选择
+  const toggleTag = (tag: string) => {
+    setSelectedTags(prev =>
+      prev.includes(tag)
+        ? prev.filter(t => t !== tag)
+        : [...prev, tag]
+    );
+  };
+
+  // 清除所有标签筛选
+  const clearTagFilter = () => {
+    setSelectedTags([]);
   };
 
   // 记录播放开始（不等待完成）
@@ -298,6 +322,22 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
             </button>
           )}
 
+          {/* 标签筛选按钮 */}
+          {availableTags.length > 0 && (
+            <button
+              onClick={() => setShowTagFilter(true)}
+              className={`${selectedTags.length > 0 ? 'bg-pink-500 hover:bg-pink-600' : 'bg-indigo-600 hover:bg-indigo-700'} text-white p-4 rounded-2xl shadow-xl active:scale-95 transition-all relative`}
+              aria-label="标签筛选"
+            >
+              <Tag size={28} strokeWidth={2.5} />
+              {selectedTags.length > 0 && (
+                <span className="absolute -top-1 -right-1 bg-white text-pink-500 text-xs font-bold w-5 h-5 rounded-full flex items-center justify-center">
+                  {selectedTags.length}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* 显示全部按钮 */}
           {recommendedMedia.length > 1 && (
             <button
@@ -338,6 +378,81 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           }}
           onClose={() => setShowGrid(false)}
         />
+      )}
+
+      {/* 标签筛选面板 */}
+      {showTagFilter && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-60 flex items-center justify-center p-6">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full max-h-[80vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xl font-bold text-gray-800">选择标签筛选</h3>
+              <button
+                onClick={() => setShowTagFilter(false)}
+                className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+              >
+                <X size={24} className="text-gray-600" />
+              </button>
+            </div>
+
+            {selectedTags.length > 0 && (
+              <div className="mb-4">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm text-gray-500">已选标签：</span>
+                  <button
+                    onClick={clearTagFilter}
+                    className="text-sm text-red-500 hover:text-red-600"
+                  >
+                    清除全部
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {selectedTags.map(tag => (
+                    <span
+                      key={tag}
+                      className="px-3 py-1 bg-pink-100 text-pink-700 rounded-full text-sm font-medium flex items-center gap-1"
+                    >
+                      {tag}
+                      <button
+                        onClick={() => toggleTag(tag)}
+                        className="hover:bg-pink-200 rounded-full p-0.5"
+                      >
+                        <X size={14} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="border-t pt-4">
+              <p className="text-sm text-gray-500 mb-3">点击添加标签（可多选）：</p>
+              <div className="flex flex-wrap gap-2">
+                {availableTags.map(tag => (
+                  <button
+                    key={tag}
+                    onClick={() => toggleTag(tag)}
+                    className={`px-4 py-2 rounded-full text-base font-medium transition-all ${
+                      selectedTags.includes(tag)
+                        ? 'bg-pink-500 text-white'
+                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={() => setShowTagFilter(false)}
+                className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold transition-colors"
+              >
+                确定
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

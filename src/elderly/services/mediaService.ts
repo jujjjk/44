@@ -37,6 +37,11 @@ export interface FeedbackParams {
   feedback_type: 'like' | 'dislike';
 }
 
+export interface RecommendedMediaResponse {
+  media: RecommendedMedia[];
+  available_tags: string[];
+}
+
 /**
  * 获取推荐媒体
  */
@@ -44,8 +49,9 @@ export async function getRecommendedMedia(
   familyId: string,
   elderlyId: number,
   mood?: string,
-  occasion?: string
-): Promise<RecommendedMedia[]> {
+  occasion?: string,
+  tags?: string[]
+): Promise<RecommendedMediaResponse> {
   const params = new URLSearchParams({
     family_id: familyId,
     elderly_id: elderlyId.toString(),
@@ -53,6 +59,7 @@ export async function getRecommendedMedia(
 
   if (mood) params.append('mood', mood);
   if (occasion) params.append('occasion', occasion);
+  if (tags && tags.length > 0) params.append('tags', tags.join(','));
 
   const response = await fetch(`${API_BASE_URL}/elderly/media/recommended?${params}`);
 
@@ -62,7 +69,10 @@ export async function getRecommendedMedia(
   }
 
   const data = await response.json();
-  return data.media;
+  return {
+    media: data.media,
+    available_tags: data.available_tags || []
+  };
 }
 
 /**
