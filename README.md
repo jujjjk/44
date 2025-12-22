@@ -816,9 +816,9 @@ pip install -r requirements.txt
 
 扫码加入 KinEcho 技术交流群，与开发者和用户交流：
 
-> 📷 **微信群二维码：** `README/wechat-group.jpg`
+> 📷 **微信群二维码：** `README/wechat-group.png`
 > 
-> ![wechat-group](./README/wechat-group.jpg)
+> ![wechat-group](./README/wechat-group.png)
 
 ### 商务合作
 
