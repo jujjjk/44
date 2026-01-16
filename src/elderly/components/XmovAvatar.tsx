@@ -13,6 +13,9 @@ interface XmovAvatarProps {
   onSDKStatusChange?: (status: 'loading' | 'ready' | 'error' | 'config-missing') => void;
   onWSStatusChange?: (status: 'disconnected' | 'connecting' | 'connected') => void;
   onLogMessage?: (message: string) => void;
+  onIdleStateChange?: (isIdle: boolean) => void; // 空闲状态变化回调
+  idleTimeout?: number; // 空闲超时时间（毫秒），默认5分钟
+  resetIdleTrigger?: number; // 当此值变化时，重置空闲计时器
 }
 
 /**
@@ -29,6 +32,9 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
   onSDKStatusChange,
   onWSStatusChange,
   onLogMessage,
+  onIdleStateChange,
+  idleTimeout = 5 * 60 * 1000, // 默认5分钟
+  resetIdleTrigger,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const sdkRef = useRef<XmovAvatarSDK | null>(null);
@@ -41,6 +47,10 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
   const hasSpeakStartedRef = useRef<boolean>(false); // 追踪当前对话是否已开始播放（用于处理 think 标签后的第一次播放）
   const isThinkingRef = useRef<boolean>(false); // 追踪是否正在思考中（<think> 和 </think> 之间）
   const conversationTimeoutRef = useRef<number | null>(null); // 对话超时定时器
+  const idleTimerRef = useRef<number | null>(null); // 空闲检测定时器
+  const isIdleRef = useRef<boolean>(false); // 是否处于空闲状态
+  const lastTextMessageTimeRef = useRef<number>(Date.now()); // 最后一次收到text消息的时间
+  const resetIdleTimerFnRef = useRef<(() => void) | null>(null); // 重置空闲计时器的函数引用
 
   // 使用 ref 保存最新的回调函数，避免触发 useEffect 重新执行
   const onSDKReadyRef = useRef(onSDKReady);
@@ -48,6 +58,7 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
   const onSpeakingRef = useRef(onSpeaking);
   const onSDKStatusChangeRef = useRef(onSDKStatusChange);
   const onWSStatusChangeRef = useRef(onWSStatusChange);
+  const onIdleStateChangeRef = useRef(onIdleStateChange);
 
   useEffect(() => {
     onSDKReadyRef.current = onSDKReady;
@@ -55,6 +66,7 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
     onSpeakingRef.current = onSpeaking;
     onSDKStatusChangeRef.current = onSDKStatusChange;
     onWSStatusChangeRef.current = onWSStatusChange;
+    onIdleStateChangeRef.current = onIdleStateChange;
   });
 
   // 当状态变化时通知父组件
@@ -65,6 +77,14 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
   useEffect(() => {
     onWSStatusChangeRef.current?.(wsStatus);
   }, [wsStatus]);
+
+  // 监听 resetIdleTrigger 变化，重置空闲计时器
+  useEffect(() => {
+    if (resetIdleTrigger !== undefined && resetIdleTimerFnRef.current) {
+      console.log('[xmov] 🔄 外部触发重置空闲计时器');
+      resetIdleTimerFnRef.current();
+    }
+  }, [resetIdleTrigger]);
 
   useEffect(() => {
     let mounted = true;
@@ -253,9 +273,12 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
         url: websocketUrl,
         onConnect: () => {
           setWsStatus('connected');
+          // WebSocket连接成功，重置空闲计时器（因为这算一次"活动"）
+          resetIdleTimer();
         },
         onDisconnect: () => {
           setWsStatus('disconnected');
+          // 断开连接时不清除空闲检测，继续计时
         },
         onError: () => {
           setWsStatus('disconnected');
@@ -268,6 +291,47 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
       setWsStatus('connecting');
       wsServiceRef.current.connect();
     };
+
+    // 清除空闲检测定时器
+    const clearIdleTimer = () => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+
+    // 重置空闲检测定时器（收到text消息时调用）
+    const resetIdleTimer = () => {
+      clearIdleTimer();
+      lastTextMessageTimeRef.current = Date.now();
+
+      // 如果之前处于空闲状态，通知退出空闲
+      if (isIdleRef.current) {
+        isIdleRef.current = false;
+        console.log('[xmov] 🔔 退出空闲状态，收到新的互动');
+        onIdleStateChangeRef.current?.(false);
+      }
+
+      // 设置新的空闲检测定时器
+      idleTimerRef.current = window.setTimeout(() => {
+        console.log(`[xmov] ⏰ 空闲超时：${idleTimeout / 1000 / 60} 分钟无互动，进入空闲状态`);
+        isIdleRef.current = true;
+        onIdleStateChangeRef.current?.(true);
+      }, idleTimeout);
+    };
+
+    // 启动空闲检测
+    const startIdleDetection = () => {
+      console.log(`[xmov] 🕐 启动空闲检测，超时时间：${idleTimeout / 1000 / 60} 分钟`);
+      resetIdleTimer();
+    };
+
+    // 保存重置函数到ref，供外部调用
+    resetIdleTimerFnRef.current = resetIdleTimer;
+
+    // 组件初始化时立即启动空闲检测（不依赖WebSocket连接）
+    console.log('[xmov] 🚀 组件初始化，启动空闲检测');
+    startIdleDetection();
 
     // 清除对话超时定时器
     const clearConversationTimeout = () => {
@@ -368,8 +432,12 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
 
       if (Data.Key === 'text') {
         text = Data.Value || '';
+        // 收到text消息，重置空闲定时器
+        resetIdleTimer();
       } else if (Data.Key === 'audio') {
         text = Data.Text || '';
+        // 收到audio消息，也重置空闲定时器
+        resetIdleTimer();
       }
 
       console.log('[xmov] 📋 提取的文本:', text);
@@ -532,6 +600,9 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
       // 清理对话超时定时器
       clearConversationTimeout();
 
+      // 清理空闲检测定时器
+      clearIdleTimer();
+
       // 清理 WebSocket
       if (wsServiceRef.current) {
         wsServiceRef.current.disconnect();
@@ -549,7 +620,7 @@ export const XmovAvatar: React.FC<XmovAvatarProps> = ({
         sdkRef.current = null;
       }
     };
-  }, [websocketUrl]);
+  }, [websocketUrl, idleTimeout]);
 
   return (
     <div className="relative w-full h-full bg-gradient-to-br from-blue-50 via-cyan-50 to-blue-100">

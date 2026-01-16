@@ -51,6 +51,10 @@ export const HomePage: React.FC = () => {
   const [isMicrophoneEnabled, setIsMicrophoneEnabled] = useState<boolean>(true); // 麦克风状态
   const [currentMood, setCurrentMood] = useState<moodService.MoodType | null>(null); // 当前情绪
   const [logMessage, setLogMessage] = useState<string | null>(null); // WebSocket log消息
+  const [isIdle, setIsIdle] = useState<boolean>(false); // 是否处于空闲状态
+  const isIdleRef = React.useRef<boolean>(false); // 用于在回调中检查空闲状态
+  const [resetIdleTrigger, setResetIdleTrigger] = useState<number>(0); // 用于触发空闲计时器重置
+  const [isAvatarVisible, setIsAvatarVisible] = useState<boolean>(true); // 数字人是否可见（不影响WebSocket连接）
   const familyId = 'family_001'; // 实际使用时从用户上下文获取
   const elderlyId = 1; // 老人用户ID，实际使用时从用户上下文获取
 
@@ -171,9 +175,9 @@ export const HomePage: React.FC = () => {
   const loadRecommendedMedia = async () => {
     try {
       setLoadingMedia(true);
-      const media = await mediaService.getRecommendedMedia(familyId, elderlyId);
-      setRecommendedMedia(media);
-      console.log('加载到推荐媒体:', media.length, '个');
+      const response = await mediaService.getRecommendedMedia(familyId, elderlyId);
+      setRecommendedMedia(response.media);
+      console.log('加载到推荐媒体:', response.media.length, '个');
     } catch (error) {
       console.error('加载推荐媒体失败:', error);
     } finally {
@@ -181,6 +185,47 @@ export const HomePage: React.FC = () => {
     }
   };
 
+  // 处理空闲状态变化
+  const handleIdleStateChange = async (idle: boolean) => {
+    console.log(`[HomePage] 空闲状态变化: ${idle ? '进入空闲' : '退出空闲'}`);
+    setIsIdle(idle);
+    isIdleRef.current = idle; // 同步更新ref，供定时器回调使用
+
+    if (idle) {
+      // 进入空闲状态，隐藏数字人（但保持WebSocket连接）并打开媒体播放器界面
+      console.log('[HomePage] 进入空闲模式，隐藏数字人，打开媒体播放器');
+      setIsAvatarVisible(false);
+      await loadRecommendedMedia();
+      setActiveOverlay('media');
+    } else {
+      // 退出空闲状态，显示数字人，关闭媒体播放器
+      console.log('[HomePage] 退出空闲模式，显示数字人，关闭媒体播放器');
+      setIsAvatarVisible(true);
+      if (activeOverlay === 'media') {
+        setActiveOverlay('none');
+      }
+    }
+  };
+
+  // 当推荐媒体更新且处于空闲状态时，确保媒体播放器打开
+  useEffect(() => {
+    if (isIdle && recommendedMedia.length > 0 && activeOverlay !== 'media') {
+      setActiveOverlay('media');
+    }
+  }, [recommendedMedia, isIdle]);
+
+  // 处理媒体播放器关闭（用户手动关闭）
+  const handleMediaPlayerClose = () => {
+    console.log('[HomePage] 用户手动关闭媒体播放器');
+    setActiveOverlay('none');
+    // 重置空闲状态，这样空闲检测会重新开始计时
+    setIsIdle(false);
+    isIdleRef.current = false;
+    // 显示数字人（不需要重新初始化，因为WebSocket一直保持连接）
+    setIsAvatarVisible(true);
+    // 触发 XmovAvatar 重置空闲计时器
+    setResetIdleTrigger(prev => prev + 1);
+  };
 
   // 检测日程到达时间
   useEffect(() => {
@@ -573,13 +618,16 @@ export const HomePage: React.FC = () => {
     <div className="h-screen w-full relative elderly-mode overflow-hidden">
       {/* 主内容区域 - 满屏显示 */}
       <div className="relative w-full h-full bg-gray-50">
-        {/* 数字人画面 - 全屏背景 */}
-        <div className="absolute inset-0 z-0">
+        {/* 数字人画面 - 全屏背景（隐藏时保持WebSocket连接，用z-index控制层级而非visibility） */}
+        <div className={`absolute inset-0 ${isAvatarVisible ? 'z-0' : 'z-[-1]'}`}>
           <AvatarStage
             isActive={isAvatarActive}
             onSDKStatusChange={setSDKStatus}
             onWSStatusChange={setWSStatus}
             onLogMessage={setLogMessage}
+            onIdleStateChange={handleIdleStateChange}
+            idleTimeout={10 * 60 * 1000} // 10分钟无互动后进入媒体播放
+            resetIdleTrigger={resetIdleTrigger}
           />
         </div>
 
@@ -811,7 +859,7 @@ export const HomePage: React.FC = () => {
         <MediaPlayer
           familyId={familyId}
           elderlyId={elderlyId}
-          onClose={() => setActiveOverlay('none')}
+          onClose={handleMediaPlayerClose}
         />
       )}
 

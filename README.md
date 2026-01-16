@@ -17,11 +17,11 @@ KinEcho 是一个为老年人（含失能/失智）设计的智能陪伴系统�
   - 全屏沉浸式体验，支持 Kiosk 模式
   
   - 支持全语音操作，也适合老年人触摸操作
-
+  
   - 可集成视觉安全监测模块
-  
+    
     ![image-20251124205617199](./README/image-20251124205617199.png)
-  
+
 - **家属端**（护理端）：在 **手机浏览器**上使用（H5 应用）
   
   - 底部标签栏导航（类原生 App）
@@ -29,7 +29,7 @@ KinEcho 是一个为老年人（含失能/失智）设计的智能陪伴系统�
   - 单列布局，紧凑显示
   
   - 支持触摸交互
-  
+    
     ![ScreenShot_2025-11-24_205926_862](./README/ScreenShot_2025-11-24_205926_862.png)
 
 ## 系统架构
@@ -156,19 +156,20 @@ KinEcho 是一个为老年人（含失能/失智）设计的智能陪伴系统�
 
 ### 核心组件交互
 
-| 组件 | 端口 | 职责 | 通信方式 |
-|------|------|------|----------|
-| **Claude AI** | - | AI对话、智能决策 | MCP Protocol |
-| **KinEcho MCP** | - | AI工具封装、API调用 | stdio + HTTP |
-| **KinEcho Server** | 8000 | 数据存储、业务逻辑 | REST API + SSE |
-| **Fay 框架** | 5000 | 语音合成、对话管理 | HTTP + WebSocket |
-| **xmov SDK** | - | 数字人渲染驱动 | WebGL + WebSocket |
-| **老人端** | 3000 | 用户界面、数字人展示 | HTTP + WebSocket |
-| **家属端** | 3001 | 管理界面、数据查看 | HTTP REST |
+| 组件                 | 端口   | 职责           | 通信方式              |
+| ------------------ | ---- | ------------ | ----------------- |
+| **Claude AI**      | -    | AI对话、智能决策    | MCP Protocol      |
+| **KinEcho MCP**    | -    | AI工具封装、API调用 | stdio + HTTP      |
+| **KinEcho Server** | 8000 | 数据存储、业务逻辑    | REST API + SSE    |
+| **Fay 框架**         | 5000 | 语音合成、对话管理    | HTTP + WebSocket  |
+| **xmov SDK**       | -    | 数字人渲染驱动      | WebGL + WebSocket |
+| **老人端**            | 3000 | 用户界面、数字人展示   | HTTP + WebSocket  |
+| **家属端**            | 3001 | 管理界面、数据查看    | HTTP REST         |
 
 ## 技术栈
 
 ### 老人端（Electron 桌面应用）
+
 - **框架**：React 18 + TypeScript
 - **样式**：Tailwind CSS 3
 - **图标**：Lucide React
@@ -180,6 +181,7 @@ KinEcho 是一个为老年人（含失能/失智）设计的智能陪伴系统�
 - **通信**：WebSocket (实时双向通信)
 
 ### 家属端（H5 Web 应用）
+
 - **框架**：React 18 + TypeScript
 - **样式**：Tailwind CSS 3
 - **图表**：Recharts 2
@@ -187,6 +189,7 @@ KinEcho 是一个为老年人（含失能/失智）设计的智能陪伴系统�
 - **构建**：Vite 5
 
 ### 后端服务
+
 - **框架**：Flask + Python
 - **数据库**：SQLite 3
 - **文件存储**：本地文件系统
@@ -194,12 +197,14 @@ KinEcho 是一个为老年人（含失能/失智）设计的智能陪伴系统�
 - **跨域支持**：Flask-CORS
 
 ### AI 集成
+
 - **MCP Server**：Fay集成
 - **数字人引擎**：Fay (5000端口) + xmov SDK
 - **语音识别**：(预留接口)
 - **情绪分析**：(预留接口)
 
 ### 通用工具
+
 - **包管理**：npm/yarn (前端) + pip (后端)
 - **并发运行**：concurrently
 - **服务等待**：wait-on
@@ -217,10 +222,10 @@ npm install
 \`\`\`bash
 cd server
 pip install flask flask-cors pillow
+
 # 可选：安装FFmpeg用于视频缩略图生成
+
 \`\`\`
-
-
 
 ### 2. 启动后端服务
 
@@ -241,8 +246,6 @@ python app.py
 ---
 
 ### 3. 配置星云 SDK（xmov）
-
-
 
 在 \`src/elderly/components/XmovAvatar.tsx\` 中配置 SDK：
 
@@ -277,8 +280,6 @@ npm run dev:elderly
 
 浏览器访问：http://localhost:3001/elderly.html
 
-
-
 **运行家属端（H5 Web 应用，端口 3001）：**
 
 \`\`\`bash
@@ -286,8 +287,6 @@ npm run dev:family
 \`\`\`
 
 浏览器访问：http://localhost:3001/family.html
-
-
 
 **构建老人端（Electron 应用）：**
 
@@ -310,14 +309,12 @@ npm run build:family
 
 生成文件位于 \`dist/family/\` 目录。
 
-### 5. 配置MCP工具（可选）
+### 5. 配置MCP工具
 
 \`\`\`bash
 cd elderly_mcp
 pip install -r requirements.txt
 \`\`\`
-
-
 
 ![ScreenShot_2025-11-24_210340_681](D:\Projects\KinEcho\README\ScreenShot_2025-11-24_210340_681.png)
 
@@ -331,8 +328,6 @@ pip install -r requirements.txt
 8. **获取日程** - `get_schedules`: 获取日程列表
 9. **当前日程** - `get_current_toast_schedule`: 获取弹窗日程
 10. **标记日程** - `mark_toast_schedule`: 完成/忽略/延后日程
-
-
 
 ## 核心功能演示
 
@@ -353,9 +348,11 @@ pip install -r requirements.txt
 **📱 家属端 - 上传与管理**
 
 #### 1.1 上传照片视频
+
 家属通过手机上传家庭照片和视频
 
 **功能要点：**
+
 - 选择照片/视频或直接拍摄
 - 添加标题和描述
 - 标签分组：「孙女」「小米」「生日」「旅行」等
@@ -367,12 +364,13 @@ pip install -r requirements.txt
   - **优先级**：1-10级，控制推荐顺序
 
 > 📷 **效果图：** `screenshots/media-library/family-upload.png`
->
+> 
 > _家属端上传照片界面，展示标题、标签、触发策略配置_
 
 ---
 
 #### 1.2 媒体库管理
+
 网格式展示所有照片视频，支持筛选和编辑
 
 **功能要点：**
@@ -385,7 +383,7 @@ pip install -r requirements.txt
 - 删除不需要的媒体
 
 > 📷 **效果图：** `screenshots/media-library/family-media-grid.png`
->
+> 
 > _家属端媒体库网格视图，展示照片缩略图和标签_
 
 ---
@@ -393,9 +391,11 @@ pip install -r requirements.txt
 **👴 老人端 - 主动翻阅**
 
 #### 1.3 主动浏览媒体库
+
 老人点击主页"看照片"按钮，进入媒体库
 
 **功能要点：**
+
 - 大图网格展示（2列，大缩略图）
 - 上下滑动浏览
 - 标签筛选（点击标签，只显示相关照片）
@@ -405,7 +405,7 @@ pip install -r requirements.txt
 - 喜欢/不喜欢反馈
 
 > 📷 **效果图：** `screenshots/media-library/elderly-browse.png`
->
+> 
 > _老人端媒体库浏览界面，大图网格 + 标签云_
 
 ---
@@ -413,9 +413,11 @@ pip install -r requirements.txt
 **🤖 AI助手 - 语音调用**
 
 #### 1.4 语音触发播放
+
 老人对数字人说："给我看看孙女的照片"
 
 **功能要点：**
+
 - AI识别语音指令
 - MCP工具自动调用：
   1. `get_media_by_tags` - 查询标签"孙女"
@@ -425,15 +427,17 @@ pip install -r requirements.txt
 - 老人说"关闭" → 照片自动关闭
 
 > 📷 **效果图：** `screenshots/media-library/ai-voice-display.png`
->
+> 
 > _AI语音触发，透明窗口展示照片 + 数字人播报_
 
 ---
 
 #### 1.5 播放统计和情绪关联
+
 家属查看老人观看媒体的数据
 
 **功能要点：**
+
 - 播放次数统计
 - 点赞/点踩比例
 - 最后播放时间
@@ -441,7 +445,7 @@ pip install -r requirements.txt
 - 情绪关联分析：播放前后情绪变化（如：平静6分 → 开心8分）
 
 > 📷 **效果图：** `screenshots/media-library/family-stats.png`
->
+> 
 > _播放统计和情绪关联数据展示_
 
 ---
@@ -459,9 +463,11 @@ pip install -r requirements.txt
 **📱 家属端 - 创建计划**
 
 #### 2.1 添加用药提醒
+
 家属为老人设置每日用药计划
 
 **功能要点：**
+
 - 计划类型：用药、运动、饮食、检查、其他
 - 药品信息：名称、剂量、用法
 - 时间设置：每天上午9:00
@@ -471,7 +477,7 @@ pip install -r requirements.txt
 - 计划列表：表格式展示所有计划
 
 > 📷 **效果图：** `screenshots/care-plan/family-add-medication.png`
->
+> 
 > _家属端添加用药计划表单_
 
 ---
@@ -479,9 +485,11 @@ pip install -r requirements.txt
 **👴 老人端 - 接收提醒**
 
 #### 2.2 用药提醒卡片
+
 到点自动弹出用药提醒
 
 **功能要点：**
+
 - 提前10分钟Toast提醒："10分钟后该吃药了"
 - 到点弹出提醒卡片：
   - 药品名称（大字号）
@@ -493,7 +501,7 @@ pip install -r requirements.txt
   - **跳过**（灰色，小号）
 
 > 📷 **效果图：** `screenshots/care-plan/elderly-medication-card.png`
->
+> 
 > _老人端用药提醒卡片，三个操作按钮_
 
 ---
@@ -501,9 +509,11 @@ pip install -r requirements.txt
 **📱 家属端 - 依从性统计**
 
 #### 2.3 查看用药依从率
+
 家属查看老人的用药完成情况
 
 **功能要点：**
+
 - 今天概览指标卡："用药依从率 92%"（本周）
 - 用药详情时间线：
   - ✅ 今天9:05 已完成
@@ -513,7 +523,7 @@ pip install -r requirements.txt
 - 异常告警："昨晚用药跳过"（黄色标记）
 
 > 📷 **效果图：** `screenshots/care-plan/family-compliance.png`
->
+> 
 > _用药依从率统计和时间线_
 
 ---
@@ -531,9 +541,11 @@ pip install -r requirements.txt
 **👴 老人端 - 记录情绪**
 
 #### 3.1 主动记录心情
+
 老人点击"我不舒服" → 选择情绪
 
 **功能要点：**
+
 - 四象限情绪选择：
   - 😊 开心
   - 😌 平静
@@ -546,7 +558,7 @@ pip install -r requirements.txt
 - 记录按钮（大号）
 
 > 📷 **效果图：** `screenshots/emotion-tracking/elderly-mood-selector.png`
->
+> 
 > _老人端情绪选择界面，四象限网格 + 评分滑块_
 
 ---
@@ -554,9 +566,11 @@ pip install -r requirements.txt
 **🤖 AI助手(MCP 服务) - 情绪干预**
 
 #### 3.2 AI检测并安抚
+
 系统检测到低分情绪，AI主动干预
 
 **功能要点：**
+
 - AI分析："检测到难过情绪（4/10），需要干预"
 - 干预策略：
   1. `record_emotion` - 记录情绪数据
@@ -566,7 +580,7 @@ pip install -r requirements.txt
 - 数字人安慰："别难过，我给您播个开心的视频"
 
 > 📷 **效果图：** `screenshots/emotion-tracking/ai-intervention.png`
->
+> 
 > _AI情绪干预策略和数字人安慰_
 
 ---
@@ -574,9 +588,11 @@ pip install -r requirements.txt
 **📱 家属端 - 情绪报告**
 
 #### 3.3 查看情绪趋势
+
 家属查看老人的情绪数据和异常告警
 
 **功能要点：**
+
 - 今天概览指标卡："情绪状态 需要关注"（黄色）
 - 情绪趋势图：最近7天折线图，昨今明显下降
 - 情绪记录列表：
@@ -587,7 +603,7 @@ pip install -r requirements.txt
 - 异常告警："妈妈今天情绪评分较低（4/10），建议电话关怀"
 
 > 📷 **效果图：** `screenshots/emotion-tracking/family-mood-report.png`
->
+> 
 > _情绪趋势图、统计饼图、异常告警_
 
 ---
@@ -605,23 +621,27 @@ pip install -r requirements.txt
 **👴 老人端 - 主动联系**
 
 #### 4.1 点击联系家人按钮
+
 老人点击主页"联系家人"按钮
 
 **功能要点：**
+
 - 确认对话框："要给家人发消息吗？"（是/否）
 - Toast提示："消息已发送给家人"（绿色✓）
 - 数字人播报："好的，已经通知家人了"
 
 > 📷 **效果图：** `screenshots/contact-family/elderly-contact.png`
->
+> 
 > _老人端联系家人确认对话框_
 
 ---
 
 #### 4.2 紧急SOS求助
+
 长按"我不舒服"按钮3秒触发SOS
 
 **功能要点：**
+
 - 长按动画：圆形进度条 0% → 100%（3秒）
 - 触发后全屏红色界面：
   - 大号文字"紧急求助"
@@ -632,7 +652,7 @@ pip install -r requirements.txt
 - 声音提示：蜂鸣警报音
 
 > 📷 **效果图：** `screenshots/contact-family/elderly-sos.png`
->
+> 
 > _老人端紧急求助全屏界面_
 
 ---
@@ -640,9 +660,11 @@ pip install -r requirements.txt
 **📱 家属端 - 实时响应**
 
 #### 4.3 收到告警推送
+
 手机立即收到推送通知
 
 **功能要点：**
+
 - 普通联系：推送"妈妈想念您了"（橙色图标）
 - 紧急SOS：推送"【紧急】妈妈触发了SOS求助！"（红色图标 + 震动）
 - 告警详情：
@@ -658,7 +680,7 @@ pip install -r requirements.txt
   - "标记已处理"
 
 > 📷 **效果图：** `screenshots/contact-family/family-alert.png`
->
+> 
 > _家属端收到告警推送和详情_
 
 ---
@@ -676,9 +698,11 @@ pip install -r requirements.txt
 **📱 家属端 - 发送留言**
 
 #### 5.1 录制语音留言
+
 女儿录制语音留言回应老人
 
 **功能要点：**
+
 - 语音录制/文字输入切换
 - 录制中：波形动画、时长显示、停止按钮
 - 设置播放时间：
@@ -690,7 +714,7 @@ pip install -r requirements.txt
 - 确认："留言已保存，今晚7点自动播放"
 
 > 📷 **效果图：** `screenshots/care-message/family-record.png`
->
+> 
 > _家属端录制语音留言界面_
 
 ---
@@ -698,9 +722,11 @@ pip install -r requirements.txt
 **👴 老人端 - 收听留言**
 
 #### 5.2 自动播报留言
+
 到预约时间，数字人自动播报
 
 **功能要点：**
+
 - Toast提醒："您有一条女儿的留言"
 - 留言播放卡片：
   - 女儿头像照片
@@ -711,7 +737,7 @@ pip install -r requirements.txt
 - 点赞后："已告知家人您很喜欢这条留言"
 
 > 📷 **效果图：** `screenshots/care-message/elderly-play.png`
->
+> 
 > _老人端播放留言界面_
 
 ---
@@ -719,16 +745,18 @@ pip install -r requirements.txt
 **📱 家属端 - 留言统计**
 
 #### 5.3 查看留言反馈
+
 家属查看留言播放情况和反馈
 
 **功能要点：**
+
 - 留言列表：已播放/未播放状态
 - 播放时间记录
 - 点赞/未点赞标识
 - 留言点赞率统计
 
 > 📷 **效果图：** `screenshots/care-message/family-feedback.png`
->
+> 
 > _留言列表和反馈统计_
 
 ---
@@ -742,6 +770,7 @@ pip install -r requirements.txt
 实时监测老人活动状态、生理数据、环境数据，异常自动告警（跌倒检测、长时间无活动、体温心率异常等）。
 
 **规划功能：**
+
 - 摄像头实时画面查看
 - 跌倒检测算法
 - 长时间无活动告警
@@ -751,22 +780,23 @@ pip install -r requirements.txt
 - 睡眠质量分析
 
 > 📷 **效果图：** `screenshots/monitoring/overview.png`
->
+> 
 > _（功能开发中，待补充截图）_
-
-
 
 ## 致谢
 
 感谢以下开源项目和团队的支持：
 
 ### 核心技术
+
 - [Fay](https://github.com/TheRamU/Fay) - 开源数字人框架，提供对话引擎和语音合成能力
+
 - [xmov SDK](https://c.c1nd.cn/9C9WW) - 数字人形象渲染和实时驱动技术
 
 - [MCP Protocol](https://modelcontextprotocol.io/) - Anthropic 的模型上下文协议
 
 ### 特别感谢
+
 - 所有为老年人关怀事业贡献力量的开发者和志愿者
 - 在项目开发过程中提供宝贵建议的家属和护理人员
 - 参与产品测试的老年用户
@@ -778,6 +808,7 @@ pip install -r requirements.txt
 如果您对 KinEcho 项目感兴趣，欢迎通过以下方式联系我们：
 
 **GitHub Issues**
+
 - 提交问题：[Issues · lbl/KinEcho - Gitee.com](https://gitee.com/luobo_lin/KinEcho/issues)
 - 功能建议：欢迎提交 Feature Request
 
@@ -785,9 +816,9 @@ pip install -r requirements.txt
 
 扫码加入 KinEcho 技术交流群，与开发者和用户交流：
 
-> 📷 **微信群二维码：** `README/wechat-group.jpg`
->
-> ![wechat-group](./README/wechat-group.jpg)
+> 📷 **微信群二维码：** `README/wechat-group.png`
+> 
+> ![wechat-group](./README/wechat-group.png)
 
 ### 商务合作
 
@@ -796,8 +827,6 @@ pip install -r requirements.txt
 - 📧 Email: 467665317@qq.com
 
 - 💼 商务合作请在邮件标题注明「KinEcho 商务合作」
-
-  
 
 ### 参与贡献
 
@@ -825,4 +854,3 @@ pip install -r requirements.txt
 **KinEcho（亲情回声）** - 让科技温暖每一位老人 ❤️
 
 > "Bring family moments to life." / "把家人的声音带到眼前。"
-

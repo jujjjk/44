@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Bot, User, RefreshCw } from 'lucide-react';
 
 /**
@@ -23,6 +23,14 @@ export const InteractionHistory: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const username = 'User'; // 实际使用时从用户上下文获取
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // 滚动到底部
+  const scrollToBottom = () => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+    }
+  };
 
   // 加载聊天记录
   const loadChatHistory = async () => {
@@ -62,6 +70,19 @@ export const InteractionHistory: React.FC = () => {
     const interval = setInterval(loadChatHistory, 30000);
     return () => clearInterval(interval);
   }, []);
+
+  // 消息加载完成后滚动到底部
+  useEffect(() => {
+    if (!loading && messages.length > 0) {
+      // 使用 setTimeout 确保 DOM 已更新
+      setTimeout(scrollToBottom, 100);
+    }
+  }, [loading, messages]);
+
+  // 过滤掉think标签内的内容
+  const filterThinkContent = (content: string) => {
+    return content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  };
 
   // 格式化时间戳
   const formatTime = (timestamp: number) => {
@@ -139,8 +160,8 @@ export const InteractionHistory: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="px-4 py-4">
+    <div className="h-full flex flex-col bg-gray-50">
+      <div className="flex-1 overflow-y-auto px-4 py-4" ref={scrollContainerRef}>
         {/* 顶部标题和刷新按钮 */}
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold text-gray-900">聊天记录</h2>
@@ -228,7 +249,7 @@ export const InteractionHistory: React.FC = () => {
                             msg.type === 'fay' ? 'text-gray-800' : 'text-white'
                           }`}
                         >
-                          {msg.content}
+                          {filterThinkContent(msg.content)}
                         </p>
                       </div>
                       <div
@@ -256,3 +277,4 @@ export const InteractionHistory: React.FC = () => {
     </div>
   );
 };
+

@@ -35,7 +35,8 @@ export const FamilyMessages: React.FC = () => {
   const [messageContent, setMessageContent] = useState('');
   const [senderName, setSenderName] = useState('');
   const [senderRelation, setSenderRelation] = useState('');
-  const [scheduledTime, setScheduledTime] = useState('');
+  const [scheduledTime, setScheduledTime] = useState('now');
+  const [customScheduledTime, setCustomScheduledTime] = useState('');
   const [messages, setMessages] = useState<FamilyMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,10 +91,24 @@ export const FamilyMessages: React.FC = () => {
       alert('请选择您与老人的关系');
       return;
     }
-    if (!scheduledTime) {
+    if (scheduledTime === 'custom' && !customScheduledTime) {
       alert('请选择播报时间');
       return;
     }
+
+    // 计算实际的播报时间（使用本地时间格式，与后端北京时间匹配）
+    const getLocalTimeString = () => {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = String(now.getMonth() + 1).padStart(2, '0');
+      const day = String(now.getDate()).padStart(2, '0');
+      const hours = String(now.getHours()).padStart(2, '0');
+      const minutes = String(now.getMinutes()).padStart(2, '0');
+      return `${year}-${month}-${day}T${hours}:${minutes}`;
+    };
+    const actualScheduledTime = scheduledTime === 'now'
+      ? getLocalTimeString()
+      : customScheduledTime;
 
     try {
       setLoading(true);
@@ -102,7 +117,7 @@ export const FamilyMessages: React.FC = () => {
         content: messageContent,
         sender_name: senderName,
         sender_relation: senderRelation,
-        scheduled_time: scheduledTime,
+        scheduled_time: actualScheduledTime,
       });
 
       // 发送成功，重新加载列表
@@ -112,7 +127,8 @@ export const FamilyMessages: React.FC = () => {
       setMessageContent('');
       setSenderName('');
       setSenderRelation('');
-      setScheduledTime('');
+      setScheduledTime('now');
+      setCustomScheduledTime('');
       setShowComposer(false);
     } catch (err) {
       console.error('发送留言失败:', err);
@@ -377,17 +393,52 @@ export const FamilyMessages: React.FC = () => {
 
               {/* 播报时间 */}
               <div className="mb-4">
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label className="block text-sm font-medium text-gray-700 mb-3">
                   播报时间
                 </label>
-                <input
-                  type="datetime-local"
-                  value={scheduledTime}
-                  onChange={(e) => setScheduledTime(e.target.value)}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-                />
+                <div className="flex gap-2 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => setScheduledTime('now')}
+                    className={`flex-1 px-4 py-3 rounded-lg border-2 transition-all text-sm font-medium ${
+                      scheduledTime === 'now'
+                        ? 'border-primary-500 bg-primary-50 text-primary-700'
+                        : 'border-gray-200 hover:border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    🚀 立即发送
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScheduledTime('custom')}
+                    className={`flex-1 px-4 py-3 rounded-lg border-2 transition-all text-sm font-medium ${
+                      scheduledTime === 'custom'
+                        ? 'border-primary-500 bg-primary-50 text-primary-700'
+                        : 'border-gray-200 hover:border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    ⏰ 预约时间
+                  </button>
+                </div>
+                {scheduledTime === 'custom' && (
+                  <input
+                    type="datetime-local"
+                    value={customScheduledTime}
+                    onChange={(e) => setCustomScheduledTime(e.target.value)}
+                    min={(() => {
+                      const now = new Date();
+                      const year = now.getFullYear();
+                      const month = String(now.getMonth() + 1).padStart(2, '0');
+                      const day = String(now.getDate()).padStart(2, '0');
+                      const hours = String(now.getHours()).padStart(2, '0');
+                      const minutes = String(now.getMinutes()).padStart(2, '0');
+                      return `${year}-${month}-${day}T${hours}:${minutes}`;
+                    })()}
+                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                  />
+                )}
                 <p className="text-xs text-gray-500 mt-2">
-                  ⏰ 留言将在指定时间播报给老人
+                  {scheduledTime === 'now' ? '💬 留言将立即播报给老人' : '⏰ 留言将在指定时间播报给老人'}
                 </p>
               </div>
 
@@ -420,7 +471,7 @@ export const FamilyMessages: React.FC = () => {
               </button>
               <button
                 onClick={handleSendMessage}
-                disabled={!messageContent.trim() || !senderName.trim() || !senderRelation || !scheduledTime || loading}
+                disabled={!messageContent.trim() || !senderName.trim() || !senderRelation || (scheduledTime === 'custom' && !customScheduledTime) || loading}
                 className="flex-1 py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 <Send size={18} />
